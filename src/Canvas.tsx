@@ -8,24 +8,22 @@ import {
   type PointerEvent,
 } from 'react'
 import {
-  ChevronDown,
+  PanelsLeftBottom,
+  Layers,
   Camera,
   ChevronsLeftRight,
   Maximize,
   Minus,
   Plus,
-  Sparkles,
-  ArrowUp,
   Scan,
   Minimize,
-  Columns2,
-  GalleryHorizontalEnd,
 } from 'lucide-react'
 import { markClipping, type Warnings } from './detail'
 import { closestBand, hueAngle } from './color'
 import { develop, resize, paint, histogram, type Frame, type Photo } from './engine'
 import { neutral, limit, cropRect, type Edit, type Tone } from './model'
 
+import CueTray, { type Tray } from './CueTray'
 import ZoomLayer from './ZoomLayer'
 import Filmstrip, { type Roll } from './Filmstrip'
 import { quickImage, type Poster } from './io'
@@ -69,6 +67,7 @@ function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
 }
 
 type Props = {
+  rgb: boolean
   warnings: Warnings
   pick: ((band: number) => void) | null
   poster?: Poster
@@ -81,15 +80,21 @@ type Props = {
   hist: RefObject<HTMLCanvasElement | null>
   light: boolean
   compare: boolean
-  flipCompare: () => void
+  tray: Tray
+  setTray: (t: Tray) => void
+  portrait: boolean
+  avoid: boolean
+  toggleAvoid: () => void
+  safe: boolean
+  onZoom: (active: boolean) => void
+  notify: (s: string) => void
   focus: boolean
   flipFocus: () => void
   setTone: (tone: Tone) => void
-  applyCue: (text: string) => boolean
   dragging: boolean
 }
-const suggestions = ['提亮暗部，保留高光', '稍微暖一点', '清冷通透', '柔和一点', '黑白，高对比']
 export default function Canvas({
+  rgb,
   photo,
   roll,
   poster,
@@ -102,23 +107,30 @@ export default function Canvas({
   hist,
   light,
   compare,
-  flipCompare,
+  tray,
+  setTray,
+  portrait,
+  avoid,
+  toggleAvoid,
+  safe,
+  onZoom,
+  notify,
   focus,
   flipFocus,
   setTone,
-  applyCue,
   dragging,
 }: Props) {
   const stage = useRef<HTMLDivElement>(null),
     before = useRef<HTMLCanvasElement>(null),
     after = useRef<HTMLCanvasElement>(null)
   const [rect, setRect] = useState({ w: 1, h: 1 })
-  const [zoom, setZoom] = useState(1),
+  const [scale, setScale] = useState<number | null>(null),
     [pan, setPan] = useState({ x: 0, y: 0 })
-  const [cut, setCut] = useState(50),
-    [open, setOpen] = useState(false),
-    [text, setText] = useState('')
-  const [styles, setStyles] = useState(true)
+  const [cut, setCut] = useState(50)
+  const ambient = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    if (ambient.current) paint(ambient.current, develop(photo.thumb, { tone: neutral, geo: edit.geo }))
+  }, [photo, edit.geo])
   const drag = useRef<{ x: number; y: number } | null>(null)
   const current = roll.shots[roll.index]
   const bounds = useMemo(
@@ -126,10 +138,28 @@ export default function Canvas({
     [photo, edit.geo],
   )
   const fit = Math.min(rect.w / bounds.width, rect.h / bounds.height)
+  const zoom = scale === null ? 1 : Math.max(1.001, scale / fit)
+  const setZoom = (value: number | ((z: number) => number)) => {
+    const z = typeof value === 'number' ? value : value(zoom)
+    setScale(z <= 1 ? null : z * fit)
+  }
+  useLayoutEffect(() => {
+    onZoom(scale !== null)
+  }, [onZoom, scale])
   const actualSize = 1 / (fit * window.devicePixelRatio)
   const zoomLimit = Math.max(8, Number.isFinite(actualSize) ? actualSize * 1.5 : 8)
-  const width = Math.round(bounds.width * fit * zoom),
-    height = Math.round(bounds.height * fit * zoom)
+  // The welcome example may fill a wide window. Imported photographs always fit in full.
+  const cover =
+    photo.id === 'sample' &&
+    !safe &&
+    !focus &&
+    zoom === 1 &&
+    edit.geo.ratio === '原画幅' &&
+    rect.w / rect.h < 2 &&
+    rect.w > rect.h
+  const factor = cover ? Math.max(rect.w / bounds.width, rect.h / bounds.height) : fit * zoom
+  const width = Math.round(bounds.width * factor),
+    height = Math.round(bounds.height * factor)
   const mx = Math.max(0, (width - rect.w) / 2),
     my = Math.max(0, (height - rect.h) / 2)
   const x = limit(pan.x, -mx, mx),
@@ -141,8 +171,6 @@ export default function Canvas({
     setZoom(1)
     setPan({ x: 0, y: 0 })
     setHiRes(undefined)
-    setOpen(false)
-    setText('')
   }, [current?.key])
   const interaction = useMemo(() => resize(photo.preview, 864), [photo.preview])
   const src = dragging ? interaction : photo.preview
@@ -212,12 +240,12 @@ export default function Canvas({
     const id = requestAnimationFrame(() => {
       if (!after.current) return
       const img = develop(src, edit)
-      if (hist.current) histogram(hist.current, img.data, light)
+      if (hist.current) histogram(hist.current, img.data, light, rgb)
       if (!camera && (warnings.shadows || warnings.highlights)) markClipping(img, warnings)
       paint(after.current, img)
     })
     return () => cancelAnimationFrame(id)
-  }, [src, edit, light, hist, focus, camera, warnings])
+  }, [src, edit, light, hist, focus, camera, warnings, rgb])
   useLayoutEffect(() => {
     if (before.current && compare) paint(before.current, develop(src, base))
   }, [src, base, compare])
@@ -229,7 +257,7 @@ export default function Canvas({
     const el = stage.current!
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [zoomLimit])
+  }, [zoomLimit, zoom, fit])
   useEffect(() => {
     if (zoom === 1) setPan({ x: 0, y: 0 })
   }, [zoom])
@@ -246,12 +274,6 @@ export default function Canvas({
         x: limit(e.clientX - drag.current.x, -mx, mx),
         y: limit(e.clientY - drag.current.y, -my, my),
       })
-  }
-  const run = (msg: string) => {
-    if (applyCue(msg)) {
-      setText('')
-      setOpen(false)
-    }
   }
   useEffect(() => {
     function space(e: KeyboardEvent) {
@@ -274,6 +296,7 @@ export default function Canvas({
   })
   return (
     <section className={'studio' + (focus ? ' focus' : '')} aria-label="照片工作区">
+      <canvas className="ambient" ref={ambient} aria-hidden />
       <div className="stage" ref={stage}>
         <div
           className={'photo' + (pick ? ' picking' : zoom > 1 ? ' pan' : '')}
@@ -380,103 +403,19 @@ export default function Canvas({
           </span>
         )}
       </div>
-      <div className="tools">
-        <div className="zoom">
+
+      {!focus && (
+        <div className="corner start">
           <button
-            title="缩小"
-            aria-label="缩小"
-            disabled={zoom <= 1}
-            onClick={() => setZoom(Math.max(1, zoom / 1.35))}
+            className="tray-toggle"
+            title="胶片与风格 (G)"
+            aria-label="胶片与风格"
+            aria-pressed={tray === 'film'}
+            onClick={() => setTray(tray === 'film' ? 'cue' : 'film')}
           >
-            <Minus />
+            <Layers />
+            <span>{current ? roll.index + 1 + ' / ' + roll.shots.length : '风格'}</span>
           </button>
-          <button className="fit" title="适应窗口 / 100%" onClick={toggleZoom}>
-            {zoom === 1 ? (
-              <>
-                <Scan />
-                适应
-              </>
-            ) : (
-              pct + '%'
-            )}
-          </button>
-          <button
-            title="放大"
-            aria-label="放大"
-            disabled={zoom >= zoomLimit}
-            onClick={() => setZoom(Math.min(zoomLimit, zoom * 1.35))}
-          >
-            <Plus />
-          </button>
-        </div>
-        {camera ? (
-          <button className="return-edit" onClick={toggleCamera}>
-            返回 RAW 编辑 <kbd>J</kbd>
-          </button>
-        ) : (
-          <form
-            className="cue"
-            inert={loading}
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (text.trim()) run(text)
-              else setOpen(!open)
-            }}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
-            }}
-          >
-            <button
-              type="button"
-              className="stars"
-              title="片语 · 本地调色指令"
-              aria-label="调色指令"
-              onClick={() => setOpen(!open)}
-            >
-              <Sparkles />
-            </button>
-            <input
-              aria-label="片语调色"
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value)
-                setOpen(false)
-              }}
-              onFocus={() => {
-                if (!text) setOpen(true)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.stopPropagation()
-                  setOpen(false)
-                  e.currentTarget.blur()
-                }
-              }}
-              placeholder="试试「提亮暗部，保留高光」"
-              maxLength={100}
-            />
-            <button aria-label="应用片语" className={'send' + (text ? ' ready' : '')}>
-              {text ? <ArrowUp /> : <ChevronDown />}
-            </button>
-            {open && (
-              <div className="suggestions pop">
-                <strong>片语 · 本地调色指令</strong>
-                {suggestions.map((s) => (
-                  <button
-                    type="button"
-                    key={s}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => run(s)}
-                  >
-                    {s}
-                    <ArrowUp size={14} />
-                  </button>
-                ))}
-              </div>
-            )}
-          </form>
-        )}
-        <div className="view-buttons">
           {current?.jpeg && (
             <button
               className="view-camera"
@@ -487,43 +426,73 @@ export default function Canvas({
               onClick={toggleCamera}
             >
               <Camera />
-              <span>直出</span>
             </button>
           )}
-          {!focus && (
+          {!camera && !portrait && (
             <button
-              className="tray-toggle"
-              title="显示或隐藏底栏"
-              aria-label="切换底栏"
-              aria-pressed={styles}
-              onClick={() => setStyles(!styles)}
+              aria-pressed={avoid}
+              aria-label="面板避让"
+              title={avoid ? '允许工具浮在照片上 (V)' : '让照片避开面板 (V)'}
+              onClick={toggleAvoid}
             >
-              <GalleryHorizontalEnd />
+              <PanelsLeftBottom />
             </button>
           )}
-          <button
-            title="对比 (Y)"
-            disabled={camera || loading}
-            aria-label="对比"
-            aria-pressed={compare}
-            onClick={() => {
-              setZoom(1)
-              flipCompare()
-            }}
-          >
-            <Columns2 />
-          </button>
-          <button
-            title="专注模式 (F)"
-            aria-label="切换专注模式"
-            aria-pressed={focus}
-            onClick={flipFocus}
-          >
-            {focus ? <Minimize /> : <Maximize />}
-          </button>
         </div>
+      )}
+      <div className="corner end">
+        <button title="专注模式 (F)" aria-label="切换专注模式" aria-pressed={focus} onClick={flipFocus}>
+          {focus ? <Minimize /> : <Maximize />}
+        </button>
+        {!focus && (
+          <div className="zoom">
+            <button
+              title="缩小"
+              aria-label="缩小"
+              disabled={zoom <= 1}
+              onClick={() => setZoom(Math.max(1, zoom / 1.35))}
+            >
+              <Minus />
+            </button>
+            <button className="fit" title="适应窗口 / 100%" onClick={toggleZoom}>
+              {zoom === 1 ? (
+                <>
+                  <Scan />
+                  适应
+                </>
+              ) : (
+                pct + '%'
+              )}
+            </button>
+            <button
+              title="放大"
+              aria-label="放大"
+              disabled={zoom >= zoomLimit}
+              onClick={() => setZoom(Math.min(zoomLimit, zoom * 1.35))}
+            >
+              <Plus />
+            </button>
+          </div>
+        )}
       </div>
-      {!focus && styles && (
+      {!camera && (
+        <CueTray
+          key={photo.id}
+          tray={tray}
+          change={setTray}
+          edit={edit}
+          photo={photo}
+          setTone={setTone}
+          notify={notify}
+          disabled={loading || focus}
+        />
+      )}
+      {camera && !focus && tray !== 'film' && (
+        <button className="return-edit glass" onClick={toggleCamera}>
+          返回 RAW 编辑 <kbd>J</kbd>
+        </button>
+      )}
+      {!focus && tray === 'film' && (
         <Filmstrip
           roll={roll}
           photo={photo}

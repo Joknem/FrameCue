@@ -7,9 +7,9 @@ import {
   Images,
   Minus,
   Square,
-  CheckCircle2,
   Camera,
-  PanelRight,
+  Columns2,
+  Scan,
   Share,
   Redo2,
   Undo2,
@@ -22,7 +22,7 @@ import {
   FileDown,
   FileUp,
 } from 'lucide-react'
-import { empty, initial, transition, cue, looks, equal, cropRect, type Edit, type Tone } from './model'
+import { empty, initial, transition, equal, cropRect, type Edit, type Tone } from './model'
 import type { Photo } from './engine'
 import {
   accepted,
@@ -35,7 +35,9 @@ import {
 } from './io'
 import { parseRecipe } from './recipe'
 import Canvas from './Canvas'
-import Panel from './Panel'
+import Panel, { type Tool, ToolRail } from './Panel'
+import { demoTone } from './variants'
+import type { Tray } from './CueTray'
 import type { Picker } from './ColorPanel'
 import { Slider } from './Slider'
 import { useNativeFrame, win } from './native'
@@ -44,7 +46,6 @@ import { isTauri } from '@tauri-apps/api/core'
 import { organize, webAsset, noPick, type Pick, type Shot } from './library'
 import { folder } from './folder'
 import { readRecords, restore, autoSave, waitForWrites, type Records } from './records'
-import logo from './assets/mark.svg?inline'
 
 function ExportDialog({
   photo,
@@ -177,7 +178,11 @@ export default function App() {
   const [state, dispatch] = useReducer(transition, initial(empty))
   const [compare, setCompare] = useState(false),
     [focus, setFocus] = useState(false),
-    [panel, setPanel] = useState(true)
+    [panel, setPanel] = useState<Tool | null>('adjust')
+  const [tray, setTray] = useState<Tray>('versions')
+  const [right, setRight] = useState(false)
+  const [avoid, setAvoid] = useState(false)
+  const [magnified, setMagnified] = useState(false)
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem('fc:theme') === 'light'
@@ -201,6 +206,7 @@ export default function App() {
     recipe = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null),
     timeout = useRef<number | undefined>(undefined)
+  const [rgb, setRgb] = useState(false)
   const [warnings, setWarnings] = useState({ shadows: false, highlights: false })
   const [picker, setPicker] = useState<Picker>(null)
   const edit = state.now
@@ -219,12 +225,18 @@ export default function App() {
     setPicker(null)
     return ctrl.signal
   }, [])
+  const lastRoll = useRef<Shot[]>([])
   const show = useCallback(
     async (collection: typeof library, index: number) => {
       const signal = begin()
       const current = collection.shots[index]
       setPoster(undefined)
       setLibrary(collection)
+      if (collection.shots !== lastRoll.current) {
+        lastRoll.current = collection.shots
+        setTray(current ? 'cue' : 'versions')
+        setAvoid(!!current)
+      }
       setAt(index)
       setJpg(null)
       setCompare(false)
@@ -237,7 +249,7 @@ export default function App() {
         const loaded = current ? await loadShot(current, signal, setPoster) : await load(null, signal)
         signal.throwIfAborted()
         if (current) loaded.id = current.key
-        const base = entry ? restore(entry, loaded) : { ...empty, tone: looks[1].settings }
+        const base = entry ? restore(entry, loaded) : { ...empty, tone: demoTone }
         setPoster(undefined)
         setPhoto(loaded)
         setMark(entry?.mark ?? noPick)
@@ -379,16 +391,23 @@ export default function App() {
       notify(e instanceof Error ? e.message : '无法读取编辑记录')
     }
   }
-  function applyCue(text: string) {
-    if (locked) return false
-    const next = cue(text, edit.tone)
-    if (!next) {
-      notify('暂时无法识别。试试「暖一点」或「降低高光」')
-      return false
-    }
-    setTone(next)
-    notify('已应用 · ' + text)
-    return true
+  const box = photo
+    ? cropRect((jpg ?? photo).full.width, (jpg ?? photo).full.height, jpg ? empty.geo : edit.geo)
+    : null
+  const portrait = !!box && box.width <= box.height
+  const safe =
+    portrait || avoid || !!picker || compare || panel === 'crop' || magnified || tray === 'film' || !!jpg
+  const toggleTray = (next: Tray) => {
+    setTray((v) => (v === next ? 'none' : next))
+  }
+  const toggleFocus = () => {
+    setInfo(false)
+    setPicker(null)
+    setFocus((v) => !v)
+  }
+  const togglePanel = (next: Tool) => {
+    setPicker(null)
+    setPanel((v) => (v === next ? null : next))
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -411,6 +430,10 @@ export default function App() {
           setPicker(null)
           return
         }
+        if (!focus && !compare && !info && !jpg && !drag) {
+          if (tray === 'film' || tray === 'versions') setTray('cue')
+          else if (panel) setPanel(null)
+        }
         setFocus(false)
         setCompare(false)
         setInfo(false)
@@ -424,7 +447,21 @@ export default function App() {
         return
       }
       if (!photo || busy) return
-      if (!cmd && k === 'f') setFocus((v) => !v)
+      if (
+        !cmd &&
+        !e.repeat &&
+        (k === 'f' ||
+          (k === 'tab' &&
+            !e.shiftKey &&
+            (e.target === document.body ||
+              focus ||
+              (e.target instanceof HTMLButtonElement && !e.target.matches(':focus-visible')))))
+      ) {
+        e.preventDefault()
+        toggleFocus()
+      }
+      if (!cmd && k === 'v' && !portrait && !e.repeat) setAvoid((v) => !v)
+      if (!cmd && k === 'g' && !e.repeat) toggleTray('film')
       if (!cmd && k === 'j' && !e.repeat) void toggleCamera()
       if (locked) return
       if (!cmd && k === 'w' && !e.repeat) {
@@ -501,10 +538,14 @@ export default function App() {
           e.target.value = ''
         }}
       />
-      <header className={nativeControls ? 'topbar windows' : 'topbar'} data-tauri-drag-region>
+      <header
+        hidden={focus}
+        className={nativeControls ? 'topbar windows' : 'topbar'}
+        data-tauri-drag-region
+      >
         <div className="head-side" data-tauri-drag-region>
           <div className="brand">
-            <img src={logo} alt="" />
+            <Scan size={25} strokeWidth={1.8} />
             <span>FrameCue</span>
           </div>
           <i className="divider" />
@@ -543,6 +584,14 @@ export default function App() {
           >
             <span>{shot?.image.name ?? photo?.name ?? '片语'}</span>
             {shot?.jpeg && <em className="format-badge">RAW + JPG</em>}
+            {shot && status && (
+              <i
+                className="saved"
+                title={status}
+                data-warning={/失败|异常|不符/.test(status)}
+                aria-label={status}
+              />
+            )}
             <ChevronDown size={13} />
           </button>
           {shots.length > 1 && (
@@ -592,6 +641,15 @@ export default function App() {
                     {jpg ? '返回编辑' : '查看相机直出'}
                   </button>
                 )}
+                <button
+                  disabled={locked}
+                  onClick={() => {
+                    onEdit(empty)
+                    setInfo(false)
+                  }}
+                >
+                  还原全部调整
+                </button>
                 <button disabled={locked} onClick={saveEdit}>
                   <FileDown />
                   保存编辑记录
@@ -637,6 +695,16 @@ export default function App() {
           </div>
           <div className="history">
             <button
+              aria-label="对比"
+              title="调整前后对比 (Y)"
+              disabled={locked}
+              aria-pressed={compare}
+              onClick={() => setCompare(!compare)}
+            >
+              <Columns2 />
+            </button>
+            <button
+              className="theme"
               title="切换明暗外观"
               aria-label="切换外观"
               onClick={() => {
@@ -649,17 +717,6 @@ export default function App() {
               }}
             >
               {light ? <Moon /> : <Sun />}
-            </button>
-            <button
-              title="调整面板"
-              aria-label="切换调整面板"
-              aria-expanded={panel && !focus}
-              onClick={() => {
-                setPanel(focus || !panel)
-                setFocus(false)
-              }}
-            >
-              <PanelRight />
             </button>
           </div>
           <button
@@ -688,8 +745,28 @@ export default function App() {
         )}
       </header>
       {photo && (
-        <div className="workspace">
+        <div
+          className="workspace"
+          style={{ '--ratio': box ? box.width / box.height : 1 } as React.CSSProperties}
+          data-tool={panel && !jpg ? panel : 'none'}
+          data-side={right ? 'right' : 'left'}
+          data-safe={safe}
+          data-portrait={portrait}
+          data-camera={!!jpg}
+          data-tray={jpg && tray !== 'film' ? 'none' : tray}
+        >
+          {!focus && !jpg && (
+            <ToolRail
+              tool={panel}
+              toggle={togglePanel}
+              versions={tray === 'versions'}
+              showVersions={() => setTray(tray === 'versions' ? 'cue' : 'versions')}
+              locked={locked}
+            />
+          )}
+
           <Canvas
+            rgb={rgb}
             warnings={warnings}
             pick={!locked && panel && !focus ? picker : null}
             photo={jpg ?? photo}
@@ -702,27 +779,30 @@ export default function App() {
             light={light}
             hist={hist}
             compare={compare}
-            flipCompare={() => setCompare(!compare)}
+            tray={tray}
+            setTray={setTray}
+            notify={notify}
+            onZoom={setMagnified}
+            avoid={avoid}
+            safe={safe}
+            portrait={portrait}
+            toggleAvoid={() => setAvoid(!avoid)}
             focus={focus}
-            flipFocus={() => setFocus(!focus)}
+            flipFocus={toggleFocus}
             setTone={setTone}
-            applyCue={applyCue}
             dragging={!!state.start}
           />
-          <div className="side" hidden={focus || !panel} inert={locked}>
-            {shot && (
-              <div className="saved" data-warning={/失败|异常|不符/.test(status)}>
-                <CheckCircle2 size={14} />
-                {jpg
-                  ? '相机直出 · 只读'
-                  : busy
-                    ? '载入中'
-                    : failed
-                      ? '无法载入'
-                      : status || (shot.image.path ? '自动保存至原片旁' : '自动保存至本机')}
-              </div>
-            )}
+          <div className="side glass" hidden={focus || !panel || !!jpg} inert={locked}>
             <Panel
+              rgb={rgb}
+              toggleRgb={() => setRgb((v) => !v)}
+              tab={panel ?? 'adjust'}
+              close={() => {
+                setPicker(null)
+                setPanel(null)
+              }}
+              right={right}
+              flip={() => setRight((v) => !v)}
               warnings={warnings}
               setWarnings={setWarnings}
               picking={!!picker}

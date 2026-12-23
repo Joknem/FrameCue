@@ -145,7 +145,8 @@ export function cue(text: string, base: Tone): Tone | null {
       tune('blacks', 14)
     }
     if (/阴影|暗部/.test(part)) tune('shadows', down ? -30 : 30)
-    if (/高光|亮部/.test(part)) tune('highlights', down || /保留|保护|找回/.test(part) ? -35 : 25)
+    if (/高光|亮部|云层细节/.test(part))
+      tune('highlights', down || /保留|保护|找回/.test(part) ? -35 : 25)
     if (/亮|暗|曝光|提光/.test(part) && !/亮部|阴影|暗部|高光/.test(part))
       tune('exposure', down ? -0.4 : 0.4)
     if (/通透|清透/.test(part)) {

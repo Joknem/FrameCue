@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import {
   ChevronDown,
   Crop,
@@ -6,10 +6,13 @@ import {
   FlipHorizontal2,
   RotateCcw,
   RotateCw,
-  SlidersHorizontal,
+  PanelLeft,
+  PanelRight,
+  X,
+  Sparkles,
+  Thermometer,
   Sun,
   Blend,
-  Palette,
   Triangle,
   Aperture,
 } from 'lucide-react'
@@ -33,7 +36,58 @@ function Group({ icon, title, children }: { icon: ReactNode; title: string; chil
   )
 }
 
+const tools = [
+  ['adjust', '光线', Sun],
+  ['curve', '曲线', ChartSpline],
+  ['color', '色彩', Blend],
+  ['detail', '细节', Aperture],
+  ['crop', '裁剪', Crop],
+] as const
+export type Tool = (typeof tools)[number][0]
+export function ToolRail({
+  tool,
+  toggle,
+  versions,
+  showVersions,
+  locked,
+}: {
+  tool: Tool | null
+  toggle: (t: Tool) => void
+  versions: boolean
+  showVersions: () => void
+  locked: boolean
+}) {
+  return (
+    <nav className="tabs glass" aria-label="编辑工具" inert={locked}>
+      {tools.map(([id, label, Icon]) => (
+        <button
+          key={id}
+          aria-label={label}
+          title={label}
+          aria-pressed={tool === id}
+          onClick={() => toggle(id)}
+        >
+          <Icon />
+        </button>
+      ))}
+      <button
+        aria-label="片语方案"
+        title="展开或收起片语方案"
+        aria-expanded={versions}
+        onClick={showVersions}
+      >
+        <Sparkles />
+      </button>
+    </nav>
+  )
+}
 type Props = {
+  rgb: boolean
+  toggleRgb: () => void
+  tab: Tool
+  close: () => void
+  right: boolean
+  flip: () => void
   photo: Photo
   edit: Edit
   hist: RefObject<HTMLCanvasElement | null>
@@ -47,6 +101,8 @@ type Props = {
   setPicker: React.Dispatch<React.SetStateAction<Picker>>
 }
 export default function Panel({
+  rgb,
+  toggleRgb,
   photo,
   edit,
   hist,
@@ -58,8 +114,11 @@ export default function Panel({
   setWarnings,
   picking,
   setPicker,
+  tab,
+  close,
+  right,
+  flip,
 }: Props) {
-  const [tab, setTab] = useState<'adjust' | 'curve' | 'color' | 'crop'>('adjust')
   const body = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0
@@ -93,26 +152,20 @@ export default function Panel({
     onEdit({ ...edit, geo: { ...geo, ...patch } }, drag)
   return (
     <aside className="inspector" aria-label="编辑面板">
-      <div className="switch tabs">
-        <button aria-pressed={tab === 'adjust'} onClick={() => setTab('adjust')}>
-          <SlidersHorizontal />
-          调整
+      <div className="inspector-title">
+        <strong>{tools.find(([id]) => id === tab)?.[1]}</strong>
+        <button className="move-panel" title="将面板移到另一侧" aria-label="切换面板位置" onClick={flip}>
+          {right ? <PanelLeft /> : <PanelRight />}
         </button>
-        <button aria-pressed={tab === 'curve'} onClick={() => setTab('curve')}>
-          <ChartSpline />
-          曲线
+        <button title="还原全部调整" aria-label="还原全部调整" disabled={!modified} onClick={reset}>
+          <RotateCcw />
         </button>
-        <button aria-pressed={tab === 'color'} onClick={() => setTab('color')}>
-          <Palette />
-          色彩
-        </button>
-        <button aria-pressed={crop} onClick={() => setTab('crop')}>
-          <Crop />
-          裁剪
+        <button title="关闭面板" aria-label="关闭面板" onClick={close}>
+          <X />
         </button>
       </div>
       <div className="inspector-body" ref={body}>
-        <div className="plot">
+        <div className="plot" hidden={tab !== 'adjust' && tab !== 'curve'}>
           {(['shadows', 'highlights'] as const).map((key) => {
             const title = key === 'highlights' ? '高光溢出 · 红色标记' : '阴影死黑 · 蓝色标记'
             return (
@@ -128,25 +181,17 @@ export default function Panel({
               </button>
             )
           })}
-          <canvas ref={hist} width={600} height={160} aria-label="RGB 直方图" />
+          <button
+            className="histogram"
+            aria-label="切换 RGB 直方图"
+            aria-pressed={rgb}
+            title={rgb ? 'RGB 直方图 · 点击查看亮度' : '亮度直方图 · 点击查看 RGB'}
+            onClick={toggleRgb}
+          >
+            <canvas ref={hist} width={600} height={160} />
+          </button>
         </div>
-        <div className="meta">
-          {photo.info.length > 2 ? (
-            <>
-              {photo.info.slice(1).map((tag) => (
-                <span key={tag}>{tag}</span>
-              ))}
-            </>
-          ) : (
-            <>
-              <span>{photo.type}</span>
-              <span>
-                {photo.full.width} × {photo.full.height}
-              </span>
-              <span>sRGB</span>
-            </>
-          )}
-        </div>
+        {tab === 'color' && <div className="light-rows">{keys.slice(8).map(field)}</div>}
         {tab === 'color' && (
           <ColorPanel
             key={photo.id}
@@ -160,17 +205,29 @@ export default function Panel({
         {tab === 'curve' && (
           <CurveEditor key={photo.id} photo={photo} edit={edit} onEdit={onEdit} commit={commit} />
         )}
-        <div hidden={tab !== 'adjust'}>
-          <Group title="光线" icon={<Sun />}>
-            {keys.slice(0, 6).map(field)}
-          </Group>
-          <Group title="颜色" icon={<Blend />}>
-            {keys.slice(6).map(field)}
-          </Group>
-          <Group title="细节与效果" icon={<Aperture />}>
+        {tab === 'adjust' && (
+          <>
+            <div className="light-rows">
+              {(['exposure', 'highlights', 'shadows', 'contrast', 'whites', 'blacks'] as const).map(
+                field,
+              )}
+            </div>
+            <details className="group balance">
+              <summary>
+                <Thermometer />
+                白平衡
+                <span>{tone.warmth === 0 ? '原始' : (tone.warmth > 0 ? '+' : '') + tone.warmth}</span>
+                <ChevronDown className="caret" />
+              </summary>
+              <div className="group-fields">{keys.slice(6, 8).map(field)}</div>
+            </details>
+          </>
+        )}
+        {tab === 'detail' && (
+          <div className="light-rows">
             <DetailPanel edit={edit} onEdit={onEdit} commit={commit} />
-          </Group>
-        </div>
+          </div>
+        )}
         {crop && (
           <>
             <Group title="旋转与翻转" icon={<RotateCw />}>
@@ -230,16 +287,6 @@ export default function Panel({
           </>
         )}
       </div>
-      <button
-        className="reset"
-        title="还原全部调整"
-        aria-label="还原全部调整"
-        disabled={!modified}
-        onClick={reset}
-      >
-        <RotateCcw size={15} />
-        还原全部调整
-      </button>
     </aside>
   )
 }

@@ -142,7 +142,8 @@ function Tile({
   )
 }
 
-function Look({
+export function Look({
+  geo = defaults,
   photo,
   tone,
   curves,
@@ -155,14 +156,15 @@ function Look({
   tone: Tone
   curves?: Curves
   finish?: Finish
+  geo?: typeof defaults
   selected: boolean
   label: string
   apply: () => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    paint(ref.current!, develop(photo.thumb, { geo: defaults, tone, curves, finish }))
-  }, [photo, tone, curves, finish])
+    paint(ref.current!, develop(photo.thumb, { geo, tone, curves, finish }))
+  }, [photo, tone, curves, finish, geo])
   return (
     <button aria-pressed={selected} onClick={apply}>
       <canvas ref={ref} aria-hidden />
@@ -218,7 +220,7 @@ export default function Filmstrip({
     tray.current?.scrollBy({ left: dir * tray.current.clientWidth * 0.75, behavior: 'smooth' })
   }
   return (
-    <div className="dock">
+    <div className="dock glass">
       {!!shots.length && (
         <div className="roll-tools">
           <div className="roll-tabs switch">

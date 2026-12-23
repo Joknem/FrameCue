@@ -174,21 +174,39 @@ export function paint(canvas: HTMLCanvasElement, image: ImageData) {
   canvas.getContext('2d')!.putImageData(image, 0, 0)
 }
 
-export function histogram(canvas: HTMLCanvasElement, pixels: Uint8ClampedArray, light: boolean) {
+export function histogram(
+  canvas: HTMLCanvasElement,
+  pixels: Uint8ClampedArray,
+  light: boolean,
+  rgb = true,
+) {
   const ctx = canvas.getContext('2d')!,
     w = canvas.width,
     h = canvas.height
-  const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
+  const bins = Array.from({ length: rgb ? 3 : 1 }, () => new Float32Array(256))
   for (let i = 0; i < pixels.length; i += 28) {
-    bins[0][pixels[i]]++
-    bins[1][pixels[i + 1]]++
-    bins[2][pixels[i + 2]]++
+    if (rgb) {
+      bins[0][pixels[i]]++
+      bins[1][pixels[i + 1]]++
+      bins[2][pixels[i + 2]]++
+    } else bins[0][Math.round(0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2])]++
+  }
+  // Smooth only the display. Clipping warnings still inspect every rendered pixel.
+  if (!rgb) {
+    const raw = bins[0].slice()
+    for (let i = 1; i < 255; i++) bins[0][i] = (raw[i - 1] + raw[i] * 2 + raw[i + 1]) / 4
   }
   const max = Math.max(1, ...bins.map((b) => Math.max(...b.slice(3, 253))))
   ctx.clearRect(0, 0, w, h)
   ctx.globalCompositeOperation = light ? 'multiply' : 'screen'
   bins.forEach((b, idx) => {
-    const color = (light ? ['#e67862', '#52ad82', '#698cce'] : ['#fd705f', '#65d89c', '#6b90ff'])[idx]
+    const gradient = ctx.createLinearGradient(0, 0, w, 0)
+    gradient.addColorStop(0, light ? '#51595c' : '#dcdbda')
+    gradient.addColorStop(0.65, light ? '#323e42' : '#f0eeed')
+    gradient.addColorStop(1, light ? '#157257' : '#b3f1d4')
+    const color = !rgb
+      ? gradient
+      : (light ? ['#e67862', '#52ad82', '#698cce'] : ['#fd705f', '#65d89c', '#6b90ff'])[idx]
     ctx.beginPath()
     ctx.moveTo(0, h)
     b.forEach((n, i) => ctx.lineTo((w * i) / 255, h - 1 - (h - 4) * limit((n / max) ** 0.65, 0, 1)))
