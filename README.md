@@ -112,7 +112,12 @@ npm run tauri -- dev
 | `npm run build` | 类型检查并生成离线 Web 版 |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 在 Web 构建后验证随片记录的写入保护 |
 | `npm run tauri -- build` | 在当前平台构建桌面程序 |
+| `npm run release:win` | 打包已构建的 Windows x64 便携版，校验成功后清理旧版 |
 | `npm run format` | 格式化前端和测试代码 |
+
+**Windows 本地发布**　用 PowerShell 7.4 或更新版本，在 Web 和桌面构建通过测试后执行 `npm run release:win`。默认读取 `x86_64-pc-windows-gnu` 目标的 release 构建。显式构建 MSVC 目标时使用 `npm run release:win -- -Target x86_64-pc-windows-msvc`。
+
+脚本核对版本、程序、运行库、ZIP 和离线网页后，清理 `release/` 中可识别的旧版便携目录、ZIP 和 HTML，以及对应编译目录中的旧版 FrameCue 可执行文件。含额外文件的便携目录会保留。校验失败会停止清理。已有完整发布包时，可用 `npm run release:win -- -Preview` 查看待清理清单。
 
 [持续集成](.github/workflows/check.yml) 在 Windows 和 macOS 上运行检查。维护者也可以手动触发 [macOS 预览构建](.github/workflows/mac-preview.yml) 生成通用应用归档。此流程未配置签名和公证。
 
