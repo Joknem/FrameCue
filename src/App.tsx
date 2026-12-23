@@ -24,10 +24,20 @@ import {
 } from 'lucide-react'
 import { empty, initial, transition, cue, looks, equal, cropRect, type Edit, type Tone } from './model'
 import type { Photo } from './engine'
-import { accepted, load, exportPhoto, exportRecipe, type ExportOptions } from './io'
+import {
+  accepted,
+  loadShot,
+  type Poster,
+  load,
+  exportPhoto,
+  exportRecipe,
+  type ExportOptions,
+} from './io'
 import { parseRecipe } from './recipe'
 import Canvas from './Canvas'
-import Panel, { Slider } from './Panel'
+import Panel from './Panel'
+import type { Picker } from './ColorPanel'
+import { Slider } from './Slider'
 import { useNativeFrame, win } from './native'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from '@tauri-apps/api/core'
@@ -49,6 +59,7 @@ function ExportDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [opts, setOpts] = useState<ExportOptions>({ format: 'jpg', quality: 95, size: 0 })
+  const [progress, setProgress] = useState('正在导出')
   const [saving, setSaving] = useState(false),
     [error, setError] = useState('')
   useEffect(() => {
@@ -59,11 +70,12 @@ function ExportDialog({
   const f = opts.size ? Math.min(1, opts.size / edge) : 1
   async function submit() {
     if (saving) return
+    setProgress('正在导出')
     setSaving(true)
     setError('')
     try {
       await new Promise((resolve) => setTimeout(resolve, 40))
-      const done = await exportPhoto(photo, edit, opts)
+      const done = await exportPhoto(photo, edit, opts, setProgress)
       if (done) {
         close()
         notify('已生成 ' + (opts.format === 'jpg' ? 'JPEG' : 'PNG') + ' 副本')
@@ -93,7 +105,7 @@ function ExportDialog({
       <p>
         {photo.name.replace(/\.[^.]+$/, '')}-FrameCue.{opts.format}
       </p>
-      <div className="switch">
+      <div className="switch" inert={saving}>
         {(['jpg', 'png'] as const).map((format) => (
           <button
             key={format}
@@ -104,29 +116,31 @@ function ExportDialog({
           </button>
         ))}
       </div>
-      {opts.format === 'jpg' && (
-        <Slider
-          label="画质"
-          value={opts.quality}
-          min={20}
-          max={100}
-          display={opts.quality + '%'}
-          onValue={(quality) => setOpts({ ...opts, quality })}
-        />
-      )}
-      <label className="export-size">
-        长边
-        <select value={opts.size} onChange={(e) => setOpts({ ...opts, size: +e.target.value })}>
-          <option value="0">原始尺寸</option>
-          {[4096, 2560, 2048, 1600, 1080]
-            .filter((n) => n < edge)
-            .map((n) => (
-              <option key={n} value={n}>
-                {n} px
-              </option>
-            ))}
-        </select>
-      </label>
+      <div inert={saving} style={{ display: 'contents' }}>
+        {opts.format === 'jpg' && (
+          <Slider
+            label="画质"
+            value={opts.quality}
+            min={20}
+            max={100}
+            display={opts.quality + '%'}
+            onValue={(quality) => setOpts({ ...opts, quality })}
+          />
+        )}
+        <label className="export-size">
+          长边
+          <select value={opts.size} onChange={(e) => setOpts({ ...opts, size: +e.target.value })}>
+            <option value="0">原始尺寸</option>
+            {[4096, 2560, 2048, 1600, 1080]
+              .filter((n) => n < edge)
+              .map((n) => (
+                <option key={n} value={n}>
+                  {n} px
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
       <div className="exp-note">
         {Math.max(1, Math.round(width * f))} × {Math.max(1, Math.round(height * f))} px · sRGB · 不含原始
         EXIF
@@ -140,7 +154,7 @@ function ExportDialog({
           {saving ? (
             <>
               <LoaderCircle className="spin" />
-              正在导出
+              {progress}
             </>
           ) : (
             '导出副本'
@@ -177,6 +191,7 @@ export default function App() {
     [drag, setDrag] = useState(false),
     [notice, setNotice] = useState('')
   const [jpg, setJpg] = useState<Photo | null>(null)
+  const [poster, setPoster] = useState<Poster>()
   const [failed, setFailed] = useState(false)
   const [mark, setMark] = useState(noPick)
   const [status, setStatus] = useState('')
@@ -186,6 +201,8 @@ export default function App() {
     recipe = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null),
     timeout = useRef<number | undefined>(undefined)
+  const [warnings, setWarnings] = useState({ shadows: false, highlights: false })
+  const [picker, setPicker] = useState<Picker>(null)
   const edit = state.now
   const shot = shots[at]
   const locked = !!busy || failed || !!jpg
@@ -199,12 +216,14 @@ export default function App() {
     const ctrl = new AbortController()
     request.current = ctrl
     setInfo(false)
+    setPicker(null)
     return ctrl.signal
   }, [])
   const show = useCallback(
     async (collection: typeof library, index: number) => {
       const signal = begin()
       const current = collection.shots[index]
+      setPoster(undefined)
       setLibrary(collection)
       setAt(index)
       setJpg(null)
@@ -215,14 +234,11 @@ export default function App() {
       setStatus('')
       setBusy(current ? '正在载入 ' + current.image.name : '准备工作区')
       try {
-        if (current) await new Promise((resolve) => setTimeout(resolve, 85))
-        signal.throwIfAborted()
-        const file = current ? await current.image.file() : null
-        signal.throwIfAborted()
-        const loaded = await load(file, signal)
+        const loaded = current ? await loadShot(current, signal, setPoster) : await load(null, signal)
         signal.throwIfAborted()
         if (current) loaded.id = current.key
         const base = entry ? restore(entry, loaded) : { ...empty, tone: looks[1].settings }
+        setPoster(undefined)
         setPhoto(loaded)
         setMark(entry?.mark ?? noPick)
         setStatus(entry?.status ?? '')
@@ -253,6 +269,14 @@ export default function App() {
   useEffect(() => {
     if (directory.current) directory.current.setAttribute('webkitdirectory', '')
   }, [])
+  useEffect(() => {
+    if (!photo?.cancelOriginal || photo.id !== shot?.key || failed) return
+    const timer = setTimeout(() => void photo.original().catch(() => {}), 900)
+    return () => {
+      clearTimeout(timer)
+      photo.cancelOriginal?.()
+    }
+  }, [photo, shot, failed])
   const openAssets = async (files?: File[]) => {
     const signal = begin()
     setBusy('正在读取照片')
@@ -383,6 +407,10 @@ export default function App() {
         return
       }
       if (k === 'escape') {
+        if (picker) {
+          setPicker(null)
+          return
+        }
         setFocus(false)
         setCompare(false)
         setInfo(false)
@@ -399,6 +427,10 @@ export default function App() {
       if (!cmd && k === 'f') setFocus((v) => !v)
       if (!cmd && k === 'j' && !e.repeat) void toggleCamera()
       if (locked) return
+      if (!cmd && k === 'w' && !e.repeat) {
+        const both = !(warnings.shadows && warnings.highlights)
+        setWarnings({ shadows: both, highlights: both })
+      }
       if (cmd && k === 's') {
         e.preventDefault()
         void saveEdit()
@@ -528,10 +560,14 @@ export default function App() {
               <div className="scrim" onClick={() => setInfo(false)} />
               <div className="info pop">
                 <strong>{photo.name}</strong>
-                {edit.curves && <span>自定义曲线 · 记录需用 FrameCue v0.3 或更高版本打开</span>}
+                {(edit.curves || edit.finish) && (
+                  <span>
+                    编辑记录需要 FrameCue {edit.finish ? 'v0.3.0-alpha.2' : 'v0.3.0-alpha.1'} 或更新版本
+                  </span>
+                )}
                 <span>
                   {photo.full.width} × {photo.full.height} · {photo.type} ·{' '}
-                  {photo.full.data instanceof Uint16Array ? '16 位' : '8 位'}
+                  {photo.preview.data instanceof Uint16Array ? '16 位' : '8 位'}
                 </span>
                 {photo.info.length > 0 && <span>{photo.info.join(' · ')}</span>}
                 {photo.full.rendering && (
@@ -654,7 +690,10 @@ export default function App() {
       {photo && (
         <div className="workspace">
           <Canvas
+            warnings={warnings}
+            pick={!locked && panel && !focus ? picker : null}
             photo={jpg ?? photo}
+            poster={poster}
             roll={{ shots, records, index: at, go, mark, rate, locked, changed: !equal(edit, empty) }}
             camera={!!jpg}
             toggleCamera={() => void toggleCamera()}
@@ -684,6 +723,10 @@ export default function App() {
               </div>
             )}
             <Panel
+              warnings={warnings}
+              setWarnings={setWarnings}
+              picking={!!picker}
+              setPicker={setPicker}
               photo={jpg ?? photo}
               edit={jpg ? empty : edit}
               hist={hist}

@@ -1,6 +1,6 @@
 {
   "name": "framecue",
-  "version": "0.3.0-alpha.1",
+  "version": "0.3.0-alpha.2",
   "private": true,
   "description": "FrameCue 片语 · A local-first photo editor",
   "type": "module",

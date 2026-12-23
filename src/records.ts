@@ -24,7 +24,7 @@ function parse(text: string, shot: Shot) {
   const { name, width, height } = data.source
   if (name !== shot.image.name || !Number.isSafeInteger(width) || !Number.isSafeInteger(height))
     throw Error('无效的原片信息')
-  const edit = parseRecipe(text, { name, full: { width, height, data: new Uint16Array(0) } })
+  const edit = parseRecipe(text, { name, full: { width, height } })
   const mark: Pick = data.mark ?? noPick
   if (
     !Number.isInteger(mark.stars) ||

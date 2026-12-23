@@ -42,6 +42,9 @@ export async function folder(signal: AbortSignal) {
           }
         } else {
           if (size > maxFile) throw Error('单个文件请控制在 200 MB 内')
+          const current = await stat(item.path)
+          if (current.size !== size || (current.mtime?.getTime() ?? 0) !== modified)
+            throw Error('原片已改变，请重新打开文件夹')
           bytes = await readFile(item.path)
         }
         const type = /\.jpe?g$/i.test(item.name) ? 'image/jpeg' : ''

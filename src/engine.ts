@@ -1,3 +1,5 @@
+import { colorTransform } from './color.ts'
+import { details, padding } from './detail.ts'
 import { curveTable, lookup } from './curves.ts'
 import { cropRect, limit, type Edit } from './model.ts'
 export interface Frame {
@@ -7,7 +9,9 @@ export interface Frame {
   rendering?: { curve: Float32Array; source: 'embedded' | 'r8' }
 }
 export interface Photo {
-  full: Frame
+  full: Omit<Frame, 'data'>
+  original: () => Promise<Frame>
+  cancelOriginal?: () => void
   preview: Frame
   thumb: Frame
   name: string
@@ -61,15 +65,24 @@ const fromSrgb = Float64Array.from({ length: 256 }, (_, i) => {
   return 65535 * (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
 })
 
-// The same tone transform is used for the small previews and the full resolution output.
-export function develop(src: Frame, { tone: t, geo, curves }: Edit, target?: ImageData) {
-  const { width, height, left, top } = cropRect(src.width, src.height, geo)
+export type Region = { x: number; y: number; width: number; height: number }
+// Regions are expressed in final cropped pixels, including rotation and mirror.
+// Extend the edges for clarity/sharpening, then drop the extra pixels before painting.
+export function develop(src: Frame, { tone: t, geo, curves, finish }: Edit, region?: Region) {
+  const full = cropRect(src.width, src.height, geo)
+  const border = region ? padding(Math.max(full.width, full.height), finish) : 0
+  const x0 = region ? Math.max(0, region.x - border) : 0,
+    y0 = region ? Math.max(0, region.y - border) : 0
+  const left = full.left + x0,
+    top = full.top + y0
+  const width = region ? Math.min(full.width, region.x + region.width + border) - x0 : full.width
+  const height = region ? Math.min(full.height, region.y + region.height + border) - y0 : full.height
   const pixels = src.data,
     linear = pixels instanceof Uint16Array,
     c = linear ? 3 : 4
-  const image =
-    target?.width === width && target.height === height ? target : new ImageData(width, height)
+  const image = new ImageData(width, height)
   const dest = image.data
+  const transform = finish && colorTransform(finish)
   const gain = 2 ** t.exposure,
     temperature = t.warmth * 0.0027,
     magenta = t.tint * 0.0018
@@ -129,11 +142,28 @@ export function develop(src: Frame, { tone: t, geo, curves }: Edit, target?: Ima
       const l = r * 0.2126 + g * 0.7152 + b * 0.0722,
         adj = l + curve[Math.round(l)]
       const sat = baseSat * (1 + boost * (1 - (Math.max(r, g, b) - Math.min(r, g, b)) / 255))
-      dest[out++] = adj + (r - l) * sat
-      dest[out++] = adj + (g - l) * sat
-      dest[out++] = adj + (b - l) * sat
+      const rr = adj + (r - l) * sat,
+        gg = adj + (g - l) * sat,
+        bb = adj + (b - l) * sat
+      if (transform) transform(dest, out, rr, gg, bb)
+      else {
+        dest[out] = rr
+        dest[out + 1] = gg
+        dest[out + 2] = bb
+      }
+      out += 3
       dest[out++] = 255
     }
+  }
+  if (finish) details(image, finish, full, x0, y0)
+  if (region && border) {
+    const out = new ImageData(region.width, region.height)
+    const stride = region.width * 4
+    for (let row = 0; row < region.height; row++) {
+      const start = ((row + region.y - y0) * width + region.x - x0) * 4
+      out.data.set(dest.subarray(start, start + stride), row * stride)
+    }
+    return out
   }
   return image
 }

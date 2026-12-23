@@ -1,6 +1,6 @@
 import init from 'libraw-wasm-nothread/dist/libraw.js'
 import type { ThumbnailImageData } from 'libraw-wasm-nothread'
-import { rawSettings, sensorCrop } from './sensor'
+import { rawSettings, sensorCrop, halfCrop } from './sensor'
 import { matchCamera, r8Curve } from './camera'
 import { develop, resize, type Frame } from './engine'
 import { empty } from './model'
@@ -24,15 +24,31 @@ async function cameraCurve(frame: Frame, thumb?: ThumbnailImageData) {
   return matchCamera(raw.data, ctx.getImageData(0, 0, width, height).data)
 }
 
-self.onmessage = async ({ data }: { data: { buffer: ArrayBuffer; thumbnail?: boolean } }) => {
+self.onmessage = async ({
+  data,
+}: {
+  data: {
+    buffer: ArrayBuffer
+    thumbnail?: boolean
+    fast?: boolean
+    poster?: boolean
+    rendering?: Frame['rendering']
+  }
+}) => {
   try {
     const module = await init()
     const raw = new module.LibRaw()
     try {
-      raw.open(new Uint8Array(data.buffer), rawSettings)
+      raw.open(new Uint8Array(data.buffer), data.fast ? { ...rawSettings, halfSize: true } : rawSettings)
       const m = raw.metadata(true)
       if (!m?.width || !m.height || m.width * m.height > 50_000_000)
         throw Error('不支持此 RAW 文件的尺寸')
+      const r8 = /^(Canon )?EOS R8$/i.test(m.camera_model?.trim() ?? '')
+      const crop = data.fast && r8 ? halfCrop(m) : undefined
+      if (data.fast && !crop) {
+        self.postMessage({ retry: true })
+        return
+      }
       if (data.thumbnail) {
         const thumb = raw.thumbnailData()
         if (thumb?.format !== 'jpeg') throw Error('缺少 JPEG 预览')
@@ -40,15 +56,35 @@ self.onmessage = async ({ data }: { data: { buffer: ArrayBuffer; thumbnail?: boo
         self.postMessage({ bytes, flip: m.flip }, { transfer: [bytes.buffer] })
         return
       }
+      let thumb: ThumbnailImageData | undefined
+      if (data.poster || (r8 && !data.rendering)) {
+        try {
+          thumb = raw.thumbnailData()
+          if (data.poster && thumb?.format === 'jpeg') {
+            const bytes = new Uint8Array(thumb.data)
+            self.postMessage({ poster: bytes, flip: m.flip }, { transfer: [bytes.buffer] })
+          }
+        } catch {
+          /* A preview is optional. */
+        }
+      }
       const rgb = raw.imageData()
       if (!rgb || rgb.colors !== 3 || !(rgb.data instanceof Uint16Array))
         throw Error('未能解码这张 RAW 照片')
-      const frame = sensorCrop(rgb, m)
-      let rendering: Frame['rendering']
-      if (/^(Canon )?EOS R8$/i.test(m.camera_model?.trim() ?? '')) {
+      if (
+        data.fast &&
+        (rgb.width * 2 !== (m.flip & 4 ? m.height : m.width) ||
+          rgb.height * 2 !== (m.flip & 4 ? m.width : m.height))
+      ) {
+        self.postMessage({ retry: true })
+        return
+      }
+      const frame = sensorCrop(rgb, crop ?? m)
+      let rendering: Frame['rendering'] = data.rendering
+      if (r8 && !rendering) {
         let curve: Float32Array | undefined
         try {
-          curve = await cameraCurve(frame, raw.thumbnailData())
+          curve = await cameraCurve(frame, thumb)
         } catch {
           // Unsupported or damaged embedded previews must never block RAW editing.
         }
@@ -62,7 +98,12 @@ self.onmessage = async ({ data }: { data: { buffer: ArrayBuffer; thumbnail?: boo
           (m.shutter >= 1 ? m.shutter.toFixed(1) + ' s' : '1/' + Math.round(1 / m.shutter) + ' s'),
         m.iso_speed && 'ISO ' + m.iso_speed,
       ].filter(Boolean)
-      self.postMessage({ frame: { ...frame, rendering }, info }, { transfer: [frame.data.buffer] })
+      if (crop) {
+        const preview = resize({ ...frame, rendering }, 1680)
+        const full = { width: frame.width * 2, height: frame.height * 2, rendering }
+        self.postMessage({ frame: preview, full, info }, { transfer: [preview.data.buffer] })
+      } else
+        self.postMessage({ frame: { ...frame, rendering }, info }, { transfer: [frame.data.buffer] })
     } finally {
       raw.delete()
     }

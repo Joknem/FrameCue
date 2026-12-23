@@ -1,3 +1,4 @@
+import type { Finish } from './color'
 import type { Curves } from './curves'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -57,12 +58,14 @@ async function thumbnail(shot: Shot, signal: AbortSignal) {
 }
 
 function Tile({
+  preview,
   shot,
   current,
   mark,
   changed,
   open,
 }: {
+  preview?: Photo
   shot: Shot
   current: boolean
   mark: Pick
@@ -73,6 +76,15 @@ function Tile({
   const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (url) return
+    if (current && !shot.jpeg && rawPattern.test(shot.image.name)) {
+      if (!preview || preview.id !== shot.key) return
+      const canvas = document.createElement('canvas')
+      paint(canvas, develop(preview.thumb, empty))
+      const src = canvas.toDataURL('image/jpeg', 0.83)
+      thumbnails.set(shot, src)
+      setUrl(src)
+      return
+    }
     let request: AbortController | undefined
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -96,7 +108,7 @@ function Tile({
       request?.abort()
       observer.disconnect()
     }
-  }, [shot, url])
+  }, [shot, url, current, preview])
   useEffect(() => {
     if (current) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [current])
@@ -134,6 +146,7 @@ function Look({
   photo,
   tone,
   curves,
+  finish,
   selected,
   label,
   apply,
@@ -141,14 +154,15 @@ function Look({
   photo: Photo
   tone: Tone
   curves?: Curves
+  finish?: Finish
   selected: boolean
   label: string
   apply: () => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    paint(ref.current!, develop(photo.thumb, { geo: defaults, tone, curves }))
-  }, [photo, tone, curves])
+    paint(ref.current!, develop(photo.thumb, { geo: defaults, tone, curves, finish }))
+  }, [photo, tone, curves, finish])
   return (
     <button aria-pressed={selected} onClick={apply}>
       <canvas ref={ref} aria-hidden />
@@ -177,12 +191,14 @@ export default function Filmstrip({
   photo,
   tone,
   curves,
+  finish,
   setTone,
 }: {
   roll: Roll
   photo: Photo
   tone: Tone
   curves?: Curves
+  finish?: Finish
   setTone: (tone: Tone) => void
 }) {
   const { shots, index, go, mark, records, rate, locked } = roll
@@ -281,6 +297,7 @@ export default function Filmstrip({
                 return (
                   <Tile
                     shot={shot}
+                    preview={index === i ? photo : undefined}
                     key={shot.key}
                     current={index === i}
                     mark={i === index ? mark : (record?.mark ?? noPick)}
@@ -299,6 +316,7 @@ export default function Filmstrip({
                   photo={photo}
                   tone={settings}
                   curves={curves}
+                  finish={finish}
                   selected={JSON.stringify(settings) === JSON.stringify(tone)}
                   label={name}
                   apply={() => setTone(settings)}

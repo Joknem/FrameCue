@@ -15,6 +15,31 @@ export const rawSettings: RawSettings = {
   gamm: [1, 1, 0, 0, 0, 0],
 }
 
+// Half-resolution decoding uses the same physical crop as full resolution.
+export function halfCrop(m: Metadata) {
+  const c = m.raw_inset_crops?.[0]
+  if (!c?.cwidth || !c.cheight) return
+  const left = c.cleft - m.left_margin,
+    top = c.ctop - m.top_margin
+  const [w, h] = m.flip & 4 ? [m.height, m.width] : [m.width, m.height]
+  if (
+    left < 0 ||
+    top < 0 ||
+    [left, top, c.cwidth, c.cheight, w, h].some((v) => v % 2 !== 0) ||
+    left + c.cwidth > w ||
+    top + c.cheight > h
+  )
+    return
+  return {
+    ...m,
+    left_margin: 0,
+    top_margin: 0,
+    raw_inset_crops: [
+      { ...c, cleft: left / 2, ctop: top / 2, cwidth: c.cwidth / 2, cheight: c.cheight / 2 },
+    ],
+  } as Metadata
+}
+
 // Inset offsets are absolute sensor coordinates. LibRaw already removes the optical margins.
 export function sensorCrop(rgb: RawImageData, m: Metadata) {
   const c = m.raw_inset_crops?.[0]

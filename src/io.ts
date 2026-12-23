@@ -3,17 +3,24 @@ import { save } from '@tauri-apps/plugin-dialog'
 import { writeFile } from '@tauri-apps/plugin-fs'
 import RawWorker from './raw.worker?worker&inline'
 import example from './assets/lago-di-braies.jpg'
-import { type Photo, type Frame, resize, paint, develop } from './engine'
-import type { Edit } from './model'
+import { type Photo, type Frame, resize, develop } from './engine'
+import { cropRect, type Edit } from './model'
 import { serialize } from './recipe'
 import { rawPattern, type Shot } from './library'
 
-type Result = { frame: Frame; info: string[] }
+type Result = { frame: Frame; info: string[]; full?: Photo['full'] }
+export type Poster = { blob: Blob; flip: number }
+type RawOptions = {
+  thumbnail?: boolean
+  fast?: boolean
+  rendering?: Frame['rendering']
+  poster?: (image: Poster) => void
+}
 export const accepted = '.cr3,.cr2,.dng,.arw,.nef,.raf,.orf,.rw2,.jpg,.jpeg,.png,.webp'
 export const supported = (f: File) => accepted.split(',').some((s) => f.name.toLowerCase().endsWith(s))
 export const sampleName = 'Lago di Braies.jpg'
 
-async function runRaw<T>(file: File, signal: AbortSignal, thumbnail = false) {
+async function runRaw<T>(file: File, signal: AbortSignal, options: RawOptions = {}) {
   const buffer = await file.arrayBuffer()
   signal.throwIfAborted()
   const worker = new RawWorker()
@@ -22,10 +29,16 @@ async function runRaw<T>(file: File, signal: AbortSignal, thumbnail = false) {
     return await new Promise<T>((resolve, reject) => {
       timer = window.setTimeout(() => reject(Error('解码超时，请检查文件后重试')), 90000)
       signal.onabort = () => reject(signal.reason)
-      worker.onmessage = ({ data }) =>
+      worker.onmessage = ({ data }) => {
+        if (data.poster) {
+          if (!signal.aborted)
+            options.poster?.({ blob: new Blob([data.poster], { type: 'image/jpeg' }), flip: data.flip })
+          return
+        }
         data.error ? reject(Error('无法显影，请确认文件完整且机型受支持')) : resolve(data)
+      }
       worker.onerror = () => reject(Error('无法启动 RAW 解码器，请在新版浏览器中重试'))
-      worker.postMessage({ buffer, thumbnail }, [buffer])
+      worker.postMessage({ ...options, buffer, poster: !!options.poster }, [buffer])
     })
   } finally {
     clearTimeout(timer)
@@ -57,30 +70,110 @@ async function decodeStandard(file: File | null): Promise<Result> {
   }
 }
 
-export async function load(file: File | null, signal: AbortSignal): Promise<Photo> {
-  const name = file?.name ?? sampleName
-  if (file && !supported(file)) throw Error('请打开 CR3、JPEG、PNG、WebP 或其他受支持的 RAW 文件')
-  if (file && file.size > 200 * 1024 * 1024) throw Error('单个文件请控制在 200 MB 内')
-  const result = await (file && rawPattern.test(name)
-    ? runRaw<Result>(file, signal)
-    : decodeStandard(file))
-  signal.throwIfAborted()
-  const preview = resize(result.frame, 1680)
-  const type = name.split('.').at(-1)!.toUpperCase().replace(/^JPG$/, 'JPEG')
+// The cache contains 16-bit working previews, never full sensor buffers or JPEGs.
+// Entries are scoped to one folder selection so edited files are not reused after reopening.
+const previews = new Map<Shot, Result>()
+function remember(shot: Shot, result: Result) {
+  previews.delete(shot)
+  previews.set(shot, result)
+  if (previews.size > 6) previews.delete(previews.keys().next().value!)
+}
+
+function photoFrom(result: Result, name: string, id: string, getFile?: () => Promise<File>): Photo {
+  const preview = result.full ? result.frame : resize(result.frame, 1680)
+  let task: Promise<Frame> | undefined
+  let ctrl: AbortController | undefined
+  const full = result.full ?? result.frame
+  async function decodeFull(signal: AbortSignal) {
+    const file = await getFile!()
+    signal.throwIfAborted()
+    const { frame } = await runRaw<Result>(file, signal, { rendering: full.rendering })
+    if (frame.width !== full.width || frame.height !== full.height)
+      throw Error('原片尺寸已改变，请重新打开照片')
+    return frame
+  }
   return {
     name,
-    type,
-    info: result.info,
-    full: result.frame,
+    id,
+    full,
     preview,
+    type: name.split('.').at(-1)!.toUpperCase().replace(/^JPG$/, 'JPEG'),
+    info: result.info,
     thumb: resize(preview, 224),
-    id: file ? [name, file.size, file.lastModified].join(':') : 'sample',
+    original() {
+      if (!result.full) return Promise.resolve(result.frame)
+      if (!task) {
+        const request = (ctrl = new AbortController())
+        task = decodeFull(request.signal).catch((err) => {
+          if (ctrl === request) task = undefined
+          throw err
+        })
+      }
+      return task
+    },
+    cancelOriginal: result.full
+      ? () => {
+          ctrl?.abort()
+          ctrl = undefined
+          task = undefined
+        }
+      : undefined,
   }
+}
+
+export async function loadShot(shot: Shot, signal: AbortSignal, poster: (image: Poster) => void) {
+  const cached = previews.get(shot)
+  if (cached) {
+    remember(shot, cached)
+    return photoFrom(cached, shot.image.name, shot.key, shot.image.file)
+  }
+  const file = await shot.image.file()
+  signal.throwIfAborted()
+  if (file.size > 200 * 1024 * 1024) throw Error('单个文件请控制在 200 MB 内')
+  if (rawPattern.test(file.name)) {
+    const sendPoster = shot.jpeg ? undefined : poster
+    if (/\.cr3$/i.test(file.name)) {
+      try {
+        const quick = await runRaw<Result & { retry?: boolean }>(file, signal, {
+          fast: true,
+          poster: sendPoster,
+        })
+        signal.throwIfAborted()
+        if (!quick.retry && quick.full) {
+          remember(shot, quick)
+          return photoFrom(quick, file.name, shot.key, async () => file)
+        }
+      } catch {
+        signal.throwIfAborted()
+      } // Unsupported half-size files still have the full path.
+    }
+    const result = await runRaw<Result>(file, signal, { poster: sendPoster })
+    signal.throwIfAborted()
+    return photoFrom(result, file.name, shot.key)
+  }
+  return load(file, signal)
+}
+
+export async function load(file: File | null, signal: AbortSignal): Promise<Photo> {
+  if (file && !supported(file)) throw Error('请选择受支持的图片')
+  if (file && file.size > 200 * 1024 * 1024) throw Error('单个文件请控制在 200 MB 内')
+  const result = await decodeStandard(file)
+  signal.throwIfAborted()
+  return photoFrom(
+    result,
+    file?.name ?? sampleName,
+    file ? [file.name, file.size, file.lastModified].join(':') : 'sample',
+  )
 }
 
 export type ExportOptions = { format: 'jpg' | 'png'; quality: number; size: number }
 
-export async function exportPhoto(photo: Photo, edit: Edit, options: ExportOptions) {
+export async function exportPhoto(
+  photo: Photo,
+  edit: Edit,
+  options: ExportOptions,
+  progress: (value: string) => void,
+) {
   const { size, quality, format } = options
   const name = photo.name.replace(/\.[^.]*$/, '') + '-FrameCue.' + format
   let path: string | null = null
@@ -93,7 +186,22 @@ export async function exportPhoto(photo: Photo, edit: Edit, options: ExportOptio
     if (!path.toLowerCase().endsWith('.' + format)) throw Error('请使用正确的导出扩展名')
   }
   const canvas = document.createElement('canvas')
-  paint(canvas, develop(photo.full, edit))
+  progress('读取原片')
+  const original = await photo.original()
+  const { width, height } = cropRect(original.width, original.height, edit.geo)
+  canvas.width = width
+  canvas.height = height
+  const output = canvas.getContext('2d')
+  if (!output) throw Error('无法创建画布，请检查可用内存')
+  const rows = Math.max(1, Math.floor(1500000 / width))
+  for (let y = 0; y < height; y += rows) {
+    progress('显影 ' + Math.floor((y / height) * 100) + '%')
+    // Yield to input and progress updates, even when the window is not foregrounded.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const strip = develop(original, edit, { x: 0, y, width, height: Math.min(rows, height - y) })
+    output.putImageData(strip, 0, y)
+  }
+  progress('正在编码')
   let final = canvas
   if (size > 0 && Math.max(canvas.width, canvas.height) > size) {
     const factor = size / Math.max(canvas.width, canvas.height)
@@ -146,10 +254,8 @@ export async function quickImage(shot: Shot, signal: AbortSignal) {
   const file = await source.file()
   signal.throwIfAborted()
   if (!rawPattern.test(source.name)) return { blob: file as Blob, flip: 0 }
-  const { bytes, flip } = await runRaw<{ bytes: Uint8Array<ArrayBuffer>; flip: number }>(
-    file,
-    signal,
-    true,
-  )
+  const { bytes, flip } = await runRaw<{ bytes: Uint8Array<ArrayBuffer>; flip: number }>(file, signal, {
+    thumbnail: true,
+  })
   return { blob: new Blob([bytes], { type: 'image/jpeg' }), flip }
 }

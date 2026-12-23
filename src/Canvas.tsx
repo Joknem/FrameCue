@@ -21,18 +21,26 @@ import {
   Columns2,
   GalleryHorizontalEnd,
 } from 'lucide-react'
-import { develop, paint, histogram, type Photo } from './engine'
+import { markClipping, type Warnings } from './detail'
+import { closestBand, hueAngle } from './color'
+import { develop, resize, paint, histogram, type Frame, type Photo } from './engine'
 import { neutral, limit, cropRect, type Edit, type Tone } from './model'
 
+import ZoomLayer from './ZoomLayer'
 import Filmstrip, { type Roll } from './Filmstrip'
-import { quickImage } from './io'
+import { quickImage, type Poster } from './io'
 import { rawPattern, type Shot } from './library'
 
-function QuickPreview({ shot }: { shot: Shot }) {
+function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
   const [url, setUrl] = useState('')
   useEffect(() => {
     const req = new AbortController()
     let src = ''
+    if (poster) {
+      const url = URL.createObjectURL(poster.blob)
+      setUrl(url)
+      return () => URL.revokeObjectURL(url)
+    }
     if (!shot.jpeg && rawPattern.test(shot.image.name)) return
     const timer = setTimeout(
       () =>
@@ -51,11 +59,19 @@ function QuickPreview({ shot }: { shot: Shot }) {
       req.abort()
       if (src) URL.revokeObjectURL(src)
     }
-  }, [shot])
-  return <div className="quick">{url && <img src={url} alt="载入预览" />}</div>
+  }, [shot, poster])
+  const turn = poster?.flip === 6 ? 90 : poster?.flip === 5 ? -90 : poster?.flip === 3 ? 180 : 0
+  return (
+    <div className={'quick' + (Math.abs(turn) === 90 ? ' quarter-turn' : '')}>
+      {url && <img style={{ transform: 'rotate(' + turn + 'deg)' }} src={url} alt="载入预览" />}
+    </div>
+  )
 }
 
 type Props = {
+  warnings: Warnings
+  pick: ((band: number) => void) | null
+  poster?: Poster
   roll: Roll
   camera: boolean
   toggleCamera: () => void
@@ -76,6 +92,9 @@ const suggestions = ['提亮暗部，保留高光', '稍微暖一点', '清冷�
 export default function Canvas({
   photo,
   roll,
+  poster,
+  warnings,
+  pick,
   camera,
   toggleCamera,
   loading,
@@ -107,6 +126,8 @@ export default function Canvas({
     [photo, edit.geo],
   )
   const fit = Math.min(rect.w / bounds.width, rect.h / bounds.height)
+  const actualSize = 1 / (fit * window.devicePixelRatio)
+  const zoomLimit = Math.max(8, Number.isFinite(actualSize) ? actualSize * 1.5 : 8)
   const width = Math.round(bounds.width * fit * zoom),
     height = Math.round(bounds.height * fit * zoom)
   const mx = Math.max(0, (width - rect.w) / 2),
@@ -114,15 +135,52 @@ export default function Canvas({
   const x = limit(pan.x, -mx, mx),
     y = limit(pan.y, -my, my)
   const pct = Math.round(100 * fit * zoom * window.devicePixelRatio)
-  const [hiRes, setHiRes] = useState(false)
+  const [hiRes, setHiRes] = useState<{ photo: Photo; frame: Frame }>()
+  const [fullError, setFullError] = useState(false)
   useLayoutEffect(() => {
     setZoom(1)
     setPan({ x: 0, y: 0 })
-    setHiRes(false)
+    setHiRes(undefined)
     setOpen(false)
     setText('')
   }, [current?.key])
-  const src = hiRes && !dragging ? photo.full : photo.preview
+  const interaction = useMemo(() => resize(photo.preview, 864), [photo.preview])
+  const src = dragging ? interaction : photo.preview
+  const full = zoom > 1 && !dragging && !loading && hiRes?.photo === photo ? hiRes.frame : null
+  const view = useMemo(() => {
+    const scaleX = bounds.width / Math.max(1, width),
+      scaleY = bounds.height / Math.max(1, height)
+    const left = Math.max(0, Math.floor((mx - x) * scaleX)),
+      top = Math.max(0, Math.floor((my - y) * scaleY))
+    return {
+      x: left,
+      y: top,
+      width: Math.min(bounds.width, Math.ceil((mx - x + rect.w) * scaleX)) - left,
+      height: Math.min(bounds.height, Math.ceil((my - y + rect.h) * scaleY)) - top,
+    }
+  }, [bounds, width, height, mx, my, x, y, rect])
+  const base = useMemo(() => ({ tone: neutral, geo: edit.geo }), [edit.geo])
+  function sampleColor(e: PointerEvent<HTMLDivElement>) {
+    if (!pick) return
+    // Sample the image entering the mixer. Overlays and existing HSL moves must not change the selected band.
+    const pixels = develop(interaction, { ...edit, finish: undefined })
+    const rect = e.currentTarget.getBoundingClientRect()
+    const px = limit(
+      Math.floor(((e.clientX - rect.left) / rect.width) * pixels.width),
+      0,
+      pixels.width - 1,
+    )
+    const py = limit(
+      Math.floor(((e.clientY - rect.top) / rect.height) * pixels.height),
+      0,
+      pixels.height - 1,
+    )
+    const j = 4 * (py * pixels.width + px),
+      r = pixels.data[j],
+      g = pixels.data[j + 1],
+      b = pixels.data[j + 2]
+    pick(Math.max(r, g, b) - Math.min(r, g, b) < 5 ? -1 : closestBand(hueAngle(r, g, b)))
+  }
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([e]) =>
       setRect({ w: e.contentRect.width, h: e.contentRect.height }),
@@ -131,32 +189,47 @@ export default function Canvas({
     return () => observer.disconnect()
   }, [])
   useEffect(() => {
-    setHiRes(false)
-    if (zoom <= 1 || dragging) return
-    const timer = setTimeout(() => setHiRes(true), 220)
-    return () => clearTimeout(timer)
-  }, [zoom, dragging])
+    setHiRes(undefined)
+    setFullError(false)
+    if (zoom <= 1 || dragging || loading) return
+    let stopped = false
+    const timer = setTimeout(() => {
+      void photo
+        .original()
+        .then((frame) => {
+          if (!stopped) setHiRes({ photo, frame })
+        })
+        .catch(() => {
+          if (!stopped) setFullError(true)
+        })
+    }, 80)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [zoom, dragging, photo, loading])
   useLayoutEffect(() => {
     const id = requestAnimationFrame(() => {
       if (!after.current) return
       const img = develop(src, edit)
-      paint(after.current, img)
       if (hist.current) histogram(hist.current, img.data, light)
+      if (!camera && (warnings.shadows || warnings.highlights)) markClipping(img, warnings)
+      paint(after.current, img)
     })
     return () => cancelAnimationFrame(id)
-  }, [src, edit, light, hist, focus])
+  }, [src, edit, light, hist, focus, camera, warnings])
   useLayoutEffect(() => {
-    if (before.current && compare) paint(before.current, develop(src, { tone: neutral, geo: edit.geo }))
-  }, [src, edit.geo, compare])
+    if (before.current && compare) paint(before.current, develop(src, base))
+  }, [src, base, compare])
   useEffect(() => {
     function wheel(e: WheelEvent) {
       e.preventDefault()
-      setZoom((v) => limit(v * Math.exp(-e.deltaY * 0.0025), 1, 8))
+      setZoom((v) => limit(v * Math.exp(-e.deltaY * 0.0025), 1, zoomLimit))
     }
     const el = stage.current!
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [])
+  }, [zoomLimit])
   useEffect(() => {
     if (zoom === 1) setPan({ x: 0, y: 0 })
   }, [zoom])
@@ -166,7 +239,7 @@ export default function Canvas({
       setZoom(1)
     }
   }, [compare])
-  const toggleZoom = () => setZoom(zoom > 1 ? 1 : limit(1 / (fit * devicePixelRatio), 1.01, 8))
+  const toggleZoom = () => setZoom(zoom > 1 ? 1 : limit(actualSize, 1.01, zoomLimit))
   const move = (e: PointerEvent) => {
     if (drag.current)
       setPan({
@@ -203,10 +276,14 @@ export default function Canvas({
     <section className={'studio' + (focus ? ' focus' : '')} aria-label="照片工作区">
       <div className="stage" ref={stage}>
         <div
-          className={'photo' + (zoom > 1 ? ' pan' : '')}
+          className={'photo' + (pick ? ' picking' : zoom > 1 ? ' pan' : '')}
           style={{ width, height, left: (rect.w - width) / 2 + x, top: (rect.h - height) / 2 + y }}
           onDoubleClick={toggleZoom}
           onPointerDown={(e) => {
+            if (pick) {
+              sampleColor(e)
+              return
+            }
             if (zoom > 1) {
               e.currentTarget.setPointerCapture(e.pointerId)
               drag.current = { x: e.clientX - x, y: e.clientY - y }
@@ -216,13 +293,21 @@ export default function Canvas({
           onLostPointerCapture={() => (drag.current = null)}
         >
           <canvas className="after" ref={after} aria-label="调色预览" />
+          {full && (
+            <ZoomLayer frame={full} edit={edit} view={view} warnings={camera ? undefined : warnings} />
+          )}
           {compare && (
-            <canvas
-              ref={before}
-              className="before"
-              style={{ clipPath: 'inset(0 ' + (100 - cut) + '% 0 0)' }}
-              aria-label="调整前"
-            />
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                clipPath: 'inset(0 ' + (100 - cut) + '% 0 0)',
+              }}
+            >
+              <canvas ref={before} className="before" aria-label="调整前" />
+              {full && <ZoomLayer frame={full} edit={base} view={view} />}
+            </div>
           )}
         </div>
         {compare && (
@@ -271,7 +356,24 @@ export default function Canvas({
             <span className="img-tag end">调整后</span>
           </>
         )}
-        {loading && current && <QuickPreview key={current.key} shot={current} />}
+        {zoom > 1 && !dragging && !loading && !hiRes && photo.cancelOriginal && (
+          <span className="img-tag full-status">
+            {fullError ? '全尺寸读取失败 · 缩放重试' : '正在载入全尺寸…'}
+          </span>
+        )}
+        {loading && current && <QuickPreview key={current.key} shot={current} poster={poster} />}
+        {!loading && !camera && (pick || warnings.shadows || warnings.highlights) && (
+          <span className="img-tag preview-mode">
+            {pick ? (
+              '单击画面选取颜色 · Esc 取消'
+            ) : (
+              <>
+                {warnings.shadows && <span className="shadow-legend">阴影死黑</span>}
+                {warnings.highlights && <span className="highlight-legend">高光溢出</span>}
+              </>
+            )}
+          </span>
+        )}
         {camera && (
           <span className="img-tag camera-tag">
             <Camera size={14} /> 相机直出 · JPEG
@@ -301,8 +403,8 @@ export default function Canvas({
           <button
             title="放大"
             aria-label="放大"
-            disabled={zoom >= 8}
-            onClick={() => setZoom(Math.min(8, zoom * 1.35))}
+            disabled={zoom >= zoomLimit}
+            onClick={() => setZoom(Math.min(zoomLimit, zoom * 1.35))}
           >
             <Plus />
           </button>
@@ -422,7 +524,14 @@ export default function Canvas({
         </div>
       </div>
       {!focus && styles && (
-        <Filmstrip roll={roll} photo={photo} tone={edit.tone} curves={edit.curves} setTone={setTone} />
+        <Filmstrip
+          roll={roll}
+          photo={photo}
+          tone={edit.tone}
+          curves={edit.curves}
+          finish={edit.finish}
+          setTone={setTone}
+        />
       )}
     </section>
   )

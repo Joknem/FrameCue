@@ -60,7 +60,12 @@ export const ratios = ['原画幅', '1:1', '3:2', '4:3', '16:9', '4:5', '9:16'] 
 export type Ratio = (typeof ratios)[number]
 export type Geometry = { angle: number; mirror: boolean; ratio: Ratio; x: number; y: number }
 export const defaults: Geometry = { angle: 0, mirror: false, ratio: '原画幅', x: 0.5, y: 0.5 }
-export type Edit = { tone: Tone; geo: Geometry; curves?: import('./curves.ts').Curves }
+export type Edit = {
+  tone: Tone
+  geo: Geometry
+  curves?: import('./curves.ts').Curves
+  finish?: import('./color.ts').Finish
+}
 export const empty: Edit = { tone: neutral, geo: defaults }
 export const equal = (a: Edit, b: Edit) => a === b || JSON.stringify(a) === JSON.stringify(b)
 export const limit = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))

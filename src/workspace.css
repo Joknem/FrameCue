@@ -877,3 +877,17 @@
     transition: none !important;
   }
 }
+.quick.quarter-turn {
+  container-type: size;
+}
+.quick.quarter-turn img {
+  width: 100cqh;
+  height: 100cqw;
+  flex: none;
+}
+.stage .full-status {
+  top: auto;
+  left: auto;
+  right: 12px;
+  bottom: 14px;
+}
