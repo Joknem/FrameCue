@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { empty, initial, transition, cropRect, cue, neutral, defaults, looks } from '../src/model.ts'
-import { rawSettings, sensorCrop } from '../src/sensor.ts'
+import { rawSettings, sensorCrop, previewJpeg } from '../src/sensor.ts'
 import { matchCamera, r8Curve } from '../src/camera.ts'
 import { develop, resize } from '../src/engine.ts'
+import { autoTone } from '../src/auto.ts'
 import { serialize, parseRecipe } from '../src/recipe.ts'
 
 class Pixels {
@@ -132,4 +133,24 @@ test('exposure operates on 16-bit values and does not change the source', () => 
     assert.equal(develop(frame, { ...empty, tone: settings }).data[3], 255)
   assert.equal(resize(pixels, 2).width, 2)
   assert.equal(resize(pixels, 1).data[0], 35)
+})
+
+test('embedded preview uses only LibRaw orientation, preserving ICC and scan bytes', () => {
+  const prefix = [255, 216, 255, 226, 0, 4, 3, 4],
+    exif = [255, 225, 0, 8, 69, 120, 105, 102, 0, 0],
+    scan = [255, 218, 0, 2, 99, 255, 217]
+  const input = Uint8Array.from([...prefix, ...exif, ...scan])
+  assert.deepEqual([...previewJpeg(input)], [...prefix, ...scan])
+  assert.deepEqual([...input], [...prefix, ...exif, ...scan])
+  for (const malformed of [input.slice(0, 13), Uint8Array.from(scan)])
+    assert.equal(previewJpeg(malformed), malformed)
+})
+test('automatic light adjustment is bounded and repeatable, keeping manual color', () => {
+  const source = { ...empty, tone: { ...neutral, warmth: 12, tint: 4 } }
+  const result = autoTone(pixels, source)
+  assert.ok(result.exposure > 0 && result.exposure <= 1.15)
+  assert.equal(result.warmth, 12)
+  assert.equal(result.tint, 4)
+  assert.deepEqual(autoTone(pixels, { ...source, tone: result }), result)
+  assert.ok(autoTone({ ...pixels, data: new Uint8ClampedArray(24).fill(255) }, empty).highlights < 0)
 })

@@ -7,58 +7,55 @@ import {
   type RefObject,
   type PointerEvent,
 } from 'react'
-import {
-  PanelsLeftBottom,
-  Layers,
-  Camera,
-  ChevronsLeftRight,
-  Maximize,
-  Minus,
-  Plus,
-  Scan,
-  Minimize,
-} from 'lucide-react'
-import { markClipping, type Warnings } from './detail'
+import { Layers, Camera, ChevronsLeftRight, Maximize, Minus, Plus, Scan, Minimize } from 'lucide-react'
+import { type Warnings } from './detail'
 import { closestBand, hueAngle } from './color'
-import { develop, resize, paint, histogram, type Frame, type Photo } from './engine'
+import { develop, resize, paint, type Frame, type Photo } from './engine'
 import { neutral, limit, cropRect, type Edit, type Tone } from './model'
 
-import CueTray, { type Tray } from './CueTray'
+import { useRender } from './useRender'
 import ZoomLayer from './ZoomLayer'
-import Filmstrip, { type Roll } from './Filmstrip'
-import { quickImage, type Poster } from './io'
-import { rawPattern, type Shot } from './library'
+import Filmstrip, { Rating, type Roll } from './Filmstrip'
+import { type Poster } from './io'
+import { type Shot } from './library'
+import { thumbs, large } from './previews'
 
 function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
-  const [url, setUrl] = useState('')
+  const [fallback, setFallback] = useState(() => large.get(shot) ?? thumbs.get(shot))
+  const [embedded, setEmbedded] = useState<string>()
+  const url = embedded ?? fallback
   useEffect(() => {
-    const req = new AbortController()
-    let src = ''
-    if (poster) {
-      const url = URL.createObjectURL(poster.blob)
-      setUrl(url)
-      return () => URL.revokeObjectURL(url)
+    if (poster && !large.get(shot)) {
+      const src = URL.createObjectURL(poster.blob)
+      setEmbedded(src)
+      return () => URL.revokeObjectURL(src)
     }
-    if (!shot.jpeg && rawPattern.test(shot.image.name)) return
+    setEmbedded(undefined)
+    let active = true
     const timer = setTimeout(
       () =>
-        void quickImage(shot, req.signal)
-          .then(({ blob }) => {
-            if (!req.signal.aborted) {
-              src = URL.createObjectURL(blob)
-              setUrl(src)
-            }
+        void large
+          .load(shot, () => active)
+          .then((url) => {
+            if (active) setFallback(url)
           })
           .catch(() => {}),
-      55,
+      large.get(shot) ? 0 : 42,
     )
     return () => {
+      active = false
       clearTimeout(timer)
-      req.abort()
-      if (src) URL.revokeObjectURL(src)
     }
   }, [shot, poster])
-  const turn = poster?.flip === 6 ? 90 : poster?.flip === 5 ? -90 : poster?.flip === 3 ? 180 : 0
+  const turn = !embedded
+    ? 0
+    : poster?.flip === 6
+      ? 90
+      : poster?.flip === 5
+        ? -90
+        : poster?.flip === 3
+          ? 180
+          : 0
   return (
     <div className={'quick' + (Math.abs(turn) === 90 ? ' quarter-turn' : '')}>
       {url && <img style={{ transform: 'rotate(' + turn + 'deg)' }} src={url} alt="载入预览" />}
@@ -80,14 +77,8 @@ type Props = {
   hist: RefObject<HTMLCanvasElement | null>
   light: boolean
   compare: boolean
-  tray: Tray
-  setTray: (t: Tray) => void
-  portrait: boolean
-  avoid: boolean
-  toggleAvoid: () => void
-  safe: boolean
-  onZoom: (active: boolean) => void
-  notify: (s: string) => void
+  film: boolean
+  toggleFilm: () => void
   focus: boolean
   flipFocus: () => void
   setTone: (tone: Tone) => void
@@ -107,14 +98,8 @@ export default function Canvas({
   hist,
   light,
   compare,
-  tray,
-  setTray,
-  portrait,
-  avoid,
-  toggleAvoid,
-  safe,
-  onZoom,
-  notify,
+  film,
+  toggleFilm,
   focus,
   flipFocus,
   setTone,
@@ -127,10 +112,7 @@ export default function Canvas({
   const [scale, setScale] = useState<number | null>(null),
     [pan, setPan] = useState({ x: 0, y: 0 })
   const [cut, setCut] = useState(50)
-  const ambient = useRef<HTMLCanvasElement>(null)
-  useLayoutEffect(() => {
-    if (ambient.current) paint(ambient.current, develop(photo.thumb, { tone: neutral, geo: edit.geo }))
-  }, [photo, edit.geo])
+
   const drag = useRef<{ x: number; y: number } | null>(null)
   const current = roll.shots[roll.index]
   const bounds = useMemo(
@@ -143,23 +125,11 @@ export default function Canvas({
     const z = typeof value === 'number' ? value : value(zoom)
     setScale(z <= 1 ? null : z * fit)
   }
-  useLayoutEffect(() => {
-    onZoom(scale !== null)
-  }, [onZoom, scale])
   const actualSize = 1 / (fit * window.devicePixelRatio)
   const zoomLimit = Math.max(8, Number.isFinite(actualSize) ? actualSize * 1.5 : 8)
-  // The welcome example may fill a wide window. Imported photographs always fit in full.
-  const cover =
-    photo.id === 'sample' &&
-    !safe &&
-    !focus &&
-    zoom === 1 &&
-    edit.geo.ratio === '原画幅' &&
-    rect.w / rect.h < 2 &&
-    rect.w > rect.h
-  const factor = cover ? Math.max(rect.w / bounds.width, rect.h / bounds.height) : fit * zoom
-  const width = Math.round(bounds.width * factor),
-    height = Math.round(bounds.height * factor)
+  const factor = fit * zoom
+  const width = zoom === 1 ? bounds.width * factor : Math.round(bounds.width * factor),
+    height = zoom === 1 ? bounds.height * factor : Math.round(bounds.height * factor)
   const mx = Math.max(0, (width - rect.w) / 2),
     my = Math.max(0, (height - rect.h) / 2)
   const x = limit(pan.x, -mx, mx),
@@ -172,7 +142,7 @@ export default function Canvas({
     setPan({ x: 0, y: 0 })
     setHiRes(undefined)
   }, [current?.key])
-  const interaction = useMemo(() => resize(photo.preview, 864), [photo.preview])
+  const interaction = useMemo(() => resize(photo.preview, 720), [photo.preview])
   const src = dragging ? interaction : photo.preview
   const full = zoom > 1 && !dragging && !loading && hiRes?.photo === photo ? hiRes.frame : null
   const view = useMemo(() => {
@@ -236,28 +206,24 @@ export default function Canvas({
       clearTimeout(timer)
     }
   }, [zoom, dragging, photo, loading])
-  useLayoutEffect(() => {
-    const id = requestAnimationFrame(() => {
-      if (!after.current) return
-      const img = develop(src, edit)
-      if (hist.current) histogram(hist.current, img.data, light, rgb)
-      if (!camera && (warnings.shadows || warnings.highlights)) markClipping(img, warnings)
-      paint(after.current, img)
-    })
-    return () => cancelAnimationFrame(id)
-  }, [src, edit, light, hist, focus, camera, warnings, rgb])
+  useRender(after, hist, photo, interaction, edit, light, rgb, camera ? undefined : warnings, dragging)
   useLayoutEffect(() => {
     if (before.current && compare) paint(before.current, develop(src, base))
   }, [src, base, compare])
   useEffect(() => {
     function wheel(e: WheelEvent) {
       e.preventDefault()
-      setZoom((v) => limit(v * Math.exp(-e.deltaY * 0.0025), 1, zoomLimit))
+      const next = limit(zoom * Math.exp(-e.deltaY * 0.0025), 1, zoomLimit)
+      const r = el.getBoundingClientRect(),
+        cx = e.clientX - r.left - r.width / 2,
+        cy = e.clientY - r.top - r.height / 2
+      setPan({ x: cx + ((x - cx) * next) / zoom, y: cy + ((y - cy) * next) / zoom })
+      setZoom(next)
     }
     const el = stage.current!
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [zoomLimit, zoom, fit])
+  }, [zoomLimit, zoom, fit, x, y])
   useEffect(() => {
     if (zoom === 1) setPan({ x: 0, y: 0 })
   }, [zoom])
@@ -296,12 +262,20 @@ export default function Canvas({
   })
   return (
     <section className={'studio' + (focus ? ' focus' : '')} aria-label="照片工作区">
-      <canvas className="ambient" ref={ambient} aria-hidden />
       <div className="stage" ref={stage}>
         <div
           className={'photo' + (pick ? ' picking' : zoom > 1 ? ' pan' : '')}
           style={{ width, height, left: (rect.w - width) / 2 + x, top: (rect.h - height) / 2 + y }}
-          onDoubleClick={toggleZoom}
+          onDoubleClick={(e) => {
+            if (pick) return
+            const r = e.currentTarget.getBoundingClientRect()
+            if (zoom === 1)
+              setPan({
+                x: (0.5 - (e.clientX - r.left) / r.width) * r.width * actualSize,
+                y: (0.5 - (e.clientY - r.top) / r.height) * r.height * actualSize,
+              })
+            toggleZoom()
+          }}
           onPointerDown={(e) => {
             if (pick) {
               sampleColor(e)
@@ -404,95 +378,83 @@ export default function Canvas({
         )}
       </div>
 
-      {!focus && (
-        <div className="corner start">
+      <div className="photo-tools">
+        {!focus && (
+          <>
+            <div className="corner start">
+              <button
+                className="tray-toggle"
+                aria-pressed={film}
+                title="胶片与风格 (G)"
+                onClick={toggleFilm}
+              >
+                <Layers />
+              </button>
+              {current && <Rating mark={roll.mark} rate={roll.rate} />}
+              {current?.jpeg && (
+                <button
+                  className="view-camera"
+                  aria-pressed={camera}
+                  aria-label="相机直出"
+                  title={camera ? '返回 RAW 编辑 (J)' : '相机直出 (J)'}
+                  onClick={toggleCamera}
+                  disabled={loading}
+                >
+                  <Camera />
+                </button>
+              )}
+            </div>
+            <div className="exif">
+              {!loading &&
+                (photo.info.length
+                  ? photo.info
+                  : [photo.type, photo.full.width + ' × ' + photo.full.height]
+                ).map((t, i) => <span key={i}>{t}</span>)}
+            </div>
+          </>
+        )}
+        <div className="corner end">
           <button
-            className="tray-toggle"
-            title="胶片与风格 (G)"
-            aria-label="胶片与风格"
-            aria-pressed={tray === 'film'}
-            onClick={() => setTray(tray === 'film' ? 'cue' : 'film')}
+            title="专注模式 (F)"
+            aria-label="切换专注模式"
+            aria-pressed={focus}
+            onClick={flipFocus}
           >
-            <Layers />
-            <span>{current ? roll.index + 1 + ' / ' + roll.shots.length : '风格'}</span>
+            {focus ? <Minimize /> : <Maximize />}
           </button>
-          {current?.jpeg && (
-            <button
-              className="view-camera"
-              aria-label="相机直出"
-              title="相机直出 (J)"
-              aria-pressed={camera}
-              disabled={loading}
-              onClick={toggleCamera}
-            >
-              <Camera />
-            </button>
-          )}
-          {!camera && !portrait && (
-            <button
-              aria-pressed={avoid}
-              aria-label="面板避让"
-              title={avoid ? '允许工具浮在照片上 (V)' : '让照片避开面板 (V)'}
-              onClick={toggleAvoid}
-            >
-              <PanelsLeftBottom />
-            </button>
+          {!focus && (
+            <div className="zoom">
+              <button
+                title="缩小"
+                aria-label="缩小"
+                disabled={zoom <= 1}
+                onClick={() => setZoom(Math.max(1, zoom / 1.35))}
+              >
+                <Minus />
+              </button>
+              <button className="fit" title="适应窗口 / 100%" onClick={toggleZoom}>
+                {zoom === 1 ? (
+                  <>
+                    <Scan />
+                    适应
+                  </>
+                ) : (
+                  pct + '%'
+                )}
+              </button>
+              <button
+                title="放大"
+                aria-label="放大"
+                disabled={zoom >= zoomLimit}
+                onClick={() => setZoom(Math.min(zoomLimit, zoom * 1.35))}
+              >
+                <Plus />
+              </button>
+            </div>
           )}
         </div>
-      )}
-      <div className="corner end">
-        <button title="专注模式 (F)" aria-label="切换专注模式" aria-pressed={focus} onClick={flipFocus}>
-          {focus ? <Minimize /> : <Maximize />}
-        </button>
-        {!focus && (
-          <div className="zoom">
-            <button
-              title="缩小"
-              aria-label="缩小"
-              disabled={zoom <= 1}
-              onClick={() => setZoom(Math.max(1, zoom / 1.35))}
-            >
-              <Minus />
-            </button>
-            <button className="fit" title="适应窗口 / 100%" onClick={toggleZoom}>
-              {zoom === 1 ? (
-                <>
-                  <Scan />
-                  适应
-                </>
-              ) : (
-                pct + '%'
-              )}
-            </button>
-            <button
-              title="放大"
-              aria-label="放大"
-              disabled={zoom >= zoomLimit}
-              onClick={() => setZoom(Math.min(zoomLimit, zoom * 1.35))}
-            >
-              <Plus />
-            </button>
-          </div>
-        )}
       </div>
-      {!camera && (
-        <CueTray
-          key={photo.id}
-          tray={tray}
-          change={setTray}
-          edit={edit}
-          photo={photo}
-          setTone={setTone}
-          notify={notify}
-          disabled={loading || focus}
-        />
-      )}
-      {camera && !focus && tray !== 'film' && (
-        <button className="return-edit glass" onClick={toggleCamera}>
-          返回 RAW 编辑 <kbd>J</kbd>
-        </button>
-      )}
-      {!focus && tray === 'film' && (
+      {!focus && film && (
         <Filmstrip
           roll={roll}
           photo={photo}

@@ -1,26 +1,25 @@
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import {
   ChevronDown,
   Crop,
-  ChartSpline,
   FlipHorizontal2,
   RotateCcw,
   RotateCw,
   PanelLeft,
   PanelRight,
-  X,
+  Copy,
+  ClipboardPaste,
+  Eye,
   Sparkles,
-  Thermometer,
-  Sun,
-  Blend,
   Triangle,
-  Aperture,
 } from 'lucide-react'
 import { Slider } from './Slider'
 import ColorPanel, { DetailPanel, type Picker } from './ColorPanel'
 import type { Warnings } from './detail'
 import CurveEditor from './CurveEditor'
-import { fields, type Field, keys, ratios, cropRect, type Edit, defaults } from './model'
+import CueTray, { type Tray } from './CueTray'
+import { autoTone } from './auto'
+import { fields, type Field, ratios, cropRect, type Edit, defaults } from './model'
 import type { Photo } from './engine'
 
 function Group({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -36,56 +35,20 @@ function Group({ icon, title, children }: { icon: ReactNode; title: string; chil
   )
 }
 
-const tools = [
-  ['adjust', '光线', Sun],
-  ['curve', '曲线', ChartSpline],
-  ['color', '色彩', Blend],
-  ['detail', '细节', Aperture],
-  ['crop', '裁剪', Crop],
-] as const
-export type Tool = (typeof tools)[number][0]
-export function ToolRail({
-  tool,
-  toggle,
-  versions,
-  showVersions,
-  locked,
-}: {
-  tool: Tool | null
-  toggle: (t: Tool) => void
-  versions: boolean
-  showVersions: () => void
-  locked: boolean
-}) {
-  return (
-    <nav className="tabs glass" aria-label="编辑工具" inert={locked}>
-      {tools.map(([id, label, Icon]) => (
-        <button
-          key={id}
-          aria-label={label}
-          title={label}
-          aria-pressed={tool === id}
-          onClick={() => toggle(id)}
-        >
-          <Icon />
-        </button>
-      ))}
-      <button
-        aria-label="片语方案"
-        title="展开或收起片语方案"
-        aria-expanded={versions}
-        onClick={showVersions}
-      >
-        <Sparkles />
-      </button>
-    </nav>
-  )
+export const groups = {
+  light: { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0 },
+  color: { warmth: 0, vibrance: 0, tint: 0, saturation: 0 },
 }
 type Props = {
   rgb: boolean
   toggleRgb: () => void
-  tab: Tool
-  close: () => void
+  crop: boolean
+  toggleCrop: () => void
+  copy: () => void
+  paste: () => void
+  copied: boolean
+  hide: (k: keyof typeof groups | null) => void
+  notify: (s: string) => void
   right: boolean
   flip: () => void
   photo: Photo
@@ -114,16 +77,18 @@ export default function Panel({
   setWarnings,
   picking,
   setPicker,
-  tab,
-  close,
+  crop,
+  toggleCrop,
+  copy,
+  paste,
+  copied,
+  hide,
+  notify,
   right,
   flip,
 }: Props) {
-  const body = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (body.current) body.current.scrollTop = 0
-  }, [tab])
-  const crop = tab === 'crop'
+  const [tray, setTray] = useState<Tray>('none')
+  const [expanded, expand] = useState({ curve: false, hsl: false, detail: false })
   const { geo, tone } = edit
   const box = cropRect(photo.full.width, photo.full.height, geo)
   function field(k: Field) {
@@ -150,22 +115,96 @@ export default function Panel({
   }
   const changeGeo = (patch: Partial<typeof geo>, drag = false) =>
     onEdit({ ...edit, geo: { ...geo, ...patch } }, drag)
+  function adjustment(k: keyof typeof groups, title: string) {
+    const list = Object.keys(groups[k]) as Field[]
+    const split = k === 'light' ? 4 : 2
+    return (
+      <details open className="group adjust-group">
+        <summary>
+          <ChevronDown className="caret" />
+          {title}
+          <button
+            title="按住查看调整前"
+            aria-label={'预览关闭' + title}
+            onClick={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              hide(k)
+            }}
+            onLostPointerCapture={() => hide(null)}
+            onKeyDown={(e) => {
+              if (e.key === ' ') hide(k)
+            }}
+            onKeyUp={() => hide(null)}
+            onBlur={() => hide(null)}
+          >
+            <Eye />
+          </button>
+          <button
+            title={'还原' + title}
+            aria-label={'还原' + title}
+            onClick={(e) => {
+              e.preventDefault()
+              onEdit({ ...edit, tone: { ...tone, ...groups[k] } })
+            }}
+          >
+            <RotateCcw />
+          </button>
+        </summary>
+        {list.slice(0, split).map(field)}
+        <details className="more-parameters">
+          <summary>
+            {k === 'light' ? '白色与黑色' : '色调与饱和度'}
+            <ChevronDown />
+          </summary>
+          {list.slice(split).map(field)}
+        </details>
+      </details>
+    )
+  }
+  function section(k: keyof typeof expanded, label: string, children: ReactNode) {
+    return (
+      <details
+        className="group advanced"
+        open={expanded[k]}
+        onToggle={(e) => {
+          const open = e.currentTarget.open
+          expand((v) => (v[k] === open ? v : { ...v, [k]: open }))
+          if (!open && k === 'hsl') setPicker(null)
+        }}
+      >
+        <summary>
+          <ChevronDown className="caret" />
+          {label}
+        </summary>
+        {expanded[k] && children}
+      </details>
+    )
+  }
   return (
     <aside className="inspector" aria-label="编辑面板">
       <div className="inspector-title">
-        <strong>{tools.find(([id]) => id === tab)?.[1]}</strong>
+        <strong>{crop ? '裁剪' : '调整'}</strong>
+        <button title="裁剪" aria-label="裁剪" aria-pressed={crop} onClick={toggleCrop}>
+          <Crop />
+        </button>
+        <button title="复制调整 (⌘/Ctrl C)" aria-label="复制调整" onClick={copy}>
+          <Copy />
+        </button>
+        {copied && (
+          <button title="粘贴调整 (⌘/Ctrl V)" aria-label="粘贴调整" onClick={paste}>
+            <ClipboardPaste />
+          </button>
+        )}
         <button className="move-panel" title="将面板移到另一侧" aria-label="切换面板位置" onClick={flip}>
           {right ? <PanelLeft /> : <PanelRight />}
         </button>
         <button title="还原全部调整" aria-label="还原全部调整" disabled={!modified} onClick={reset}>
           <RotateCcw />
         </button>
-        <button title="关闭面板" aria-label="关闭面板" onClick={close}>
-          <X />
-        </button>
       </div>
-      <div className="inspector-body" ref={body}>
-        <div className="plot" hidden={tab !== 'adjust' && tab !== 'curve'}>
+      <div className="inspector-body">
+        <div className="plot" hidden={crop}>
           {(['shadows', 'highlights'] as const).map((key) => {
             const title = key === 'highlights' ? '高光溢出 · 红色标记' : '阴影死黑 · 蓝色标记'
             return (
@@ -191,43 +230,35 @@ export default function Panel({
             <canvas ref={hist} width={600} height={160} />
           </button>
         </div>
-        {tab === 'color' && <div className="light-rows">{keys.slice(8).map(field)}</div>}
-        {tab === 'color' && (
-          <ColorPanel
-            key={photo.id}
-            edit={edit}
-            onEdit={onEdit}
-            commit={commit}
-            picking={picking}
-            setPicker={setPicker}
-          />
-        )}
-        {tab === 'curve' && (
-          <CurveEditor key={photo.id} photo={photo} edit={edit} onEdit={onEdit} commit={commit} />
-        )}
-        {tab === 'adjust' && (
-          <>
-            <div className="light-rows">
-              {(['exposure', 'highlights', 'shadows', 'contrast', 'whites', 'blacks'] as const).map(
-                field,
-              )}
-            </div>
-            <details className="group balance">
-              <summary>
-                <Thermometer />
-                白平衡
-                <span>{tone.warmth === 0 ? '原始' : (tone.warmth > 0 ? '+' : '') + tone.warmth}</span>
-                <ChevronDown className="caret" />
-              </summary>
-              <div className="group-fields">{keys.slice(6, 8).map(field)}</div>
-            </details>
-          </>
-        )}
-        {tab === 'detail' && (
-          <div className="light-rows">
-            <DetailPanel edit={edit} onEdit={onEdit} commit={commit} />
-          </div>
-        )}
+        <div hidden={crop}>
+          <button
+            className="auto"
+            onClick={() => onEdit({ ...edit, tone: autoTone(photo.thumb, edit) })}
+          >
+            <Sparkles />
+            自动优化
+          </button>
+          {adjustment('light', '光线')}
+          {adjustment('color', '色彩')}
+          {section(
+            'curve',
+            '曲线',
+            <CurveEditor key={photo.id} photo={photo} edit={edit} onEdit={onEdit} commit={commit} />,
+          )}
+          {section(
+            'hsl',
+            'HSL 分色',
+            <ColorPanel
+              key={photo.id}
+              edit={edit}
+              onEdit={onEdit}
+              commit={commit}
+              picking={picking}
+              setPicker={setPicker}
+            />,
+          )}
+          {section('detail', '细节', <DetailPanel edit={edit} onEdit={onEdit} commit={commit} />)}
+        </div>
         {crop && (
           <>
             <Group title="旋转与翻转" icon={<RotateCw />}>
@@ -285,6 +316,35 @@ export default function Panel({
               </button>
             </Group>
           </>
+        )}
+      </div>
+      <div className="assistant-foot">
+        {crop ? (
+          <button className="primary" onClick={toggleCrop}>
+            完成裁剪
+          </button>
+        ) : tray === 'none' ? (
+          <button className="assistant-toggle" onClick={() => setTray('versions')}>
+            <Sparkles />
+            片语助手
+            <ChevronDown />
+          </button>
+        ) : (
+          <div>
+            <button className="shut" onClick={() => setTray('none')}>
+              收起
+            </button>
+            <CueTray
+              key={photo.id}
+              tray={tray}
+              change={setTray}
+              photo={photo}
+              edit={edit}
+              setTone={(t) => onEdit({ ...edit, tone: t })}
+              notify={notify}
+              disabled={false}
+            />
+          </div>
         )}
       </div>
     </aside>

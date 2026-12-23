@@ -4,7 +4,10 @@ import { type Shot, type Pick, noPick, pooled } from './library.ts'
 import { empty, type Edit } from './model.ts'
 import { parseRecipe, serialize } from './recipe.ts'
 
+type Identity = { name: string; full: Photo['full'] }
 type Entry = {
+  identity?: Identity
+  marking?: Promise<void>
   text?: string
   previous?: string
   blocked?: boolean
@@ -13,7 +16,8 @@ type Entry = {
   status?: string
 }
 const pending = new Map<string, Promise<void>>()
-export function waitForWrites() {
+export async function waitForWrites() {
+  await marks
   return Promise.all([...pending.values()])
 }
 const storageKey = (shot: Shot) => 'framecue.v3.' + shot.key
@@ -73,7 +77,8 @@ export async function readRecords(shots: Shot[], signal: AbortSignal) {
 }
 export type Records = Awaited<ReturnType<typeof readRecords>>
 
-export function restore(entry: Entry, photo: Photo) {
+export function restore(entry: Entry, photo: Identity) {
+  entry.identity = { name: photo.name, full: { width: photo.full.width, height: photo.full.height } }
   if (!entry.text) return empty
   try {
     return parseRecipe(entry.text, photo)
@@ -90,7 +95,7 @@ export function restore(entry: Entry, photo: Photo) {
 export function autoSave(
   shot: Shot,
   entry: Entry,
-  photo: Photo,
+  photo: Identity,
   edit: Edit,
   mark: Pick,
   notify: (status: string) => void,
@@ -128,4 +133,39 @@ export function autoSave(
   void job.finally(() => {
     if (pending.get(path) === job) pending.delete(path)
   })
+}
+
+// Only explicit ratings need source dimensions. Serialise metadata reads and merge
+// edits made while they are pending, without decoding a full RAW for each rating.
+let marks = Promise.resolve()
+export function markShot(
+  shot: Shot,
+  entry: Entry,
+  mark: Pick,
+  identify: (s: Shot) => Promise<Identity>,
+  notify: (message: string) => void,
+) {
+  entry.mark = mark
+  if (entry.marking) return
+  const save = () => autoSave(shot, entry, entry.identity!, entry.edit ?? empty, entry.mark, notify)
+  if (entry.identity) {
+    save()
+    return
+  }
+  entry.marking = marks = marks
+    .then(async () => {
+      const identity = await identify(shot)
+      if (!entry.identity) {
+        const desired = entry.mark
+        restore(entry, identity)
+        entry.mark = desired
+      }
+      save()
+    })
+    .catch(() => {
+      notify('评分保存失败 · 请检查原片')
+    })
+    .finally(() => {
+      entry.marking = undefined
+    })
 }

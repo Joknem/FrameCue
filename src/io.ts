@@ -11,6 +11,7 @@ import { rawPattern, type Shot } from './library'
 type Result = { frame: Frame; info: string[]; full?: Photo['full'] }
 export type Poster = { blob: Blob; flip: number }
 type RawOptions = {
+  dimensions?: boolean
   thumbnail?: boolean
   fast?: boolean
   rendering?: Frame['rendering']
@@ -47,7 +48,7 @@ async function runRaw<T>(file: File, signal: AbortSignal, options: RawOptions = 
   }
 }
 
-async function decodeStandard(file: File | null): Promise<Result> {
+async function decodeStandard(file: File | null, preview = false): Promise<Result> {
   const image = new Image()
   image.src = file ? URL.createObjectURL(file) : example
   try {
@@ -55,22 +56,29 @@ async function decodeStandard(file: File | null): Promise<Result> {
     const width = image.naturalWidth,
       height = image.naturalHeight
     if (width * height > 50_000_000) throw Error('图片超过 5000 万像素')
+    const full = { width, height }
+    const ratio = preview ? Math.min(1, 1680 / Math.max(width, height)) : 1
     const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
+    const w = (canvas.width = Math.round(width * ratio))
+    const h = (canvas.height = Math.round(height * ratio))
     const ctx = canvas.getContext('2d')!
     ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, width, height)
-    ctx.drawImage(image, 0, 0)
-    const data = ctx.getImageData(0, 0, width, height).data
+    ctx.fillRect(0, 0, w, h)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(image, 0, 0, w, h)
+    const data = ctx.getImageData(0, 0, w, h).data
     canvas.width = 0
-    return { frame: { width, height, data }, info: file ? [] : ['Luca Bravo', 'Lago di Braies'] }
+    return {
+      full: ratio < 1 ? full : undefined,
+      frame: { width: w, height: h, data },
+      info: file ? [] : ['Luca Bravo', 'Lago di Braies'],
+    }
   } finally {
     if (file) URL.revokeObjectURL(image.src)
   }
 }
 
-// The cache contains 16-bit working previews, never full sensor buffers or JPEGs.
+// The cache contains only display-sized working frames, never full sensor buffers.
 // Entries are scoped to one folder selection so edited files are not reused after reopening.
 const previews = new Map<Shot, Result>()
 function remember(shot: Shot, result: Result) {
@@ -87,7 +95,9 @@ function photoFrom(result: Result, name: string, id: string, getFile?: () => Pro
   async function decodeFull(signal: AbortSignal) {
     const file = await getFile!()
     signal.throwIfAborted()
-    const { frame } = await runRaw<Result>(file, signal, { rendering: full.rendering })
+    const { frame } = rawPattern.test(name)
+      ? await runRaw<Result>(file, signal, { rendering: full.rendering })
+      : await decodeStandard(file)
     if (frame.width !== full.width || frame.height !== full.height)
       throw Error('原片尺寸已改变，请重新打开照片')
     return frame
@@ -151,7 +161,10 @@ export async function loadShot(shot: Shot, signal: AbortSignal, poster: (image: 
     signal.throwIfAborted()
     return photoFrom(result, file.name, shot.key)
   }
-  return load(file, signal)
+  const result = await decodeStandard(file, true)
+  signal.throwIfAborted()
+  remember(shot, result)
+  return photoFrom(result, file.name, shot.key, shot.image.file)
 }
 
 export async function load(file: File | null, signal: AbortSignal): Promise<Photo> {
@@ -258,4 +271,20 @@ export async function quickImage(shot: Shot, signal: AbortSignal) {
     thumbnail: true,
   })
   return { blob: new Blob([bytes], { type: 'image/jpeg' }), flip }
+}
+
+export const isWarm = (shot: Shot) => previews.has(shot)
+export async function identify(shot: Shot) {
+  const file = await shot.image.file()
+  if (file.size > 200 * 1024 * 1024) throw Error('文件过大')
+  if (rawPattern.test(file.name)) {
+    const full = await runRaw<{ width: number; height: number }>(file, new AbortController().signal, {
+      dimensions: true,
+    })
+    return { name: file.name, full }
+  }
+  const bmp = await createImageBitmap(file)
+  const full = { width: bmp.width, height: bmp.height }
+  bmp.close()
+  return { name: file.name, full }
 }

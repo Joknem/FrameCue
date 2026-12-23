@@ -17,6 +17,7 @@ export type Shot = {
   image: Asset
   jpeg?: Asset
   companion?: Asset
+  captured?: string
 }
 export type Pick = { stars: number; flag: 'yes' | 'no' | '' }
 export const noPick: Pick = { stars: 0, flag: '' }
@@ -75,15 +76,22 @@ export async function organize(assets: Asset[], signal?: AbortSignal) {
     if (!groups.has(stem)) groups.set(stem, [])
     groups.get(stem)!.push(item)
   }
+  const dates = new Map<Asset, string>()
   const paired = new Map<Asset, Asset>()
   const hidden = new Set<Asset>()
   await pooled([...groups.values()], async (group) => {
     signal?.throwIfAborted()
     const raws = group.filter((a) => rawPattern.test(a.name))
     const jpgs = group.filter((a) => jpegPattern.test(a.name))
+    await Promise.all(
+      group.map(async (file) => {
+        const date = await capture(file)
+        if (date) dates.set(file, date)
+      }),
+    )
     if (raws.length !== 1 || jpgs.length !== 1) return
     const [raw, jpg] = [raws[0], jpgs[0]]
-    const [a, b] = await Promise.all([capture(raw), capture(jpg)])
+    const [a, b] = [dates.get(raw), dates.get(jpg)]
     if (a && a === b) {
       paired.set(raw, jpg)
       hidden.add(jpg)
@@ -102,6 +110,7 @@ export async function organize(assets: Asset[], signal?: AbortSignal) {
         image,
         key: key + '#' + duplicate,
         jpeg: paired.get(image),
+        captured: dates.get(image),
         companion: companions.get(image.relative + '.framecue.json'),
       } satisfies Shot
     })

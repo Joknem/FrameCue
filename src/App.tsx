@@ -35,9 +35,12 @@ import {
 } from './io'
 import { parseRecipe } from './recipe'
 import Canvas from './Canvas'
-import Panel, { type Tool, ToolRail } from './Panel'
+import Panel, { groups } from './Panel'
+import Gallery from './Gallery'
+import { identify, isWarm } from './io'
+import { preload } from './previews'
 import { demoTone } from './variants'
-import type { Tray } from './CueTray'
+
 import type { Picker } from './ColorPanel'
 import { Slider } from './Slider'
 import { useNativeFrame, win } from './native'
@@ -45,7 +48,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from '@tauri-apps/api/core'
 import { organize, webAsset, noPick, type Pick, type Shot } from './library'
 import { folder } from './folder'
-import { readRecords, restore, autoSave, waitForWrites, type Records } from './records'
+import { readRecords, restore, autoSave, markShot, waitForWrites, type Records } from './records'
 
 function ExportDialog({
   photo,
@@ -178,11 +181,15 @@ export default function App() {
   const [state, dispatch] = useReducer(transition, initial(empty))
   const [compare, setCompare] = useState(false),
     [focus, setFocus] = useState(false),
-    [panel, setPanel] = useState<Tool | null>('adjust')
-  const [tray, setTray] = useState<Tray>('versions')
-  const [right, setRight] = useState(false)
-  const [avoid, setAvoid] = useState(false)
-  const [magnified, setMagnified] = useState(false)
+    [crop, setCrop] = useState(false)
+  const [album, setAlbum] = useState(library)
+  const [albumId, nextAlbum] = useReducer((n: number) => n + 1, 0)
+  const [browse, setBrowse] = useState(false)
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0)
+  const [film, setFilm] = useState(true)
+  const [right, setRight] = useState(true)
+  const [hideGroup, setHideGroup] = useState<keyof typeof groups | null>(null)
+  const [clipboard, setClipboard] = useState<Edit>()
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem('fc:theme') === 'light'
@@ -206,12 +213,12 @@ export default function App() {
     recipe = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null),
     timeout = useRef<number | undefined>(undefined)
-  const [rgb, setRgb] = useState(false)
+  const [rgb, setRgb] = useState(true)
   const [warnings, setWarnings] = useState({ shadows: false, highlights: false })
   const [picker, setPicker] = useState<Picker>(null)
   const edit = state.now
   const shot = shots[at]
-  const locked = !!busy || failed || !!jpg
+  const locked = browse || !!busy || failed || !!jpg
   const notify = useCallback((message: string) => {
     setNotice(message)
     clearTimeout(timeout.current)
@@ -225,18 +232,20 @@ export default function App() {
     setPicker(null)
     return ctrl.signal
   }, [])
-  const lastRoll = useRef<Shot[]>([])
+  const lastStep = useRef(-500)
+  const navigation = useRef(0)
   const show = useCallback(
     async (collection: typeof library, index: number) => {
       const signal = begin()
+      const recent = lastStep.current + 240 > performance.now()
+      lastStep.current = performance.now()
+      navigation.current = index
+      setBrowse(false)
+      setHideGroup(null)
       const current = collection.shots[index]
       setPoster(undefined)
       setLibrary(collection)
-      if (collection.shots !== lastRoll.current) {
-        lastRoll.current = collection.shots
-        setTray(current ? 'cue' : 'versions')
-        setAvoid(!!current)
-      }
+      if (!current) setAlbum(collection)
       setAt(index)
       setJpg(null)
       setCompare(false)
@@ -246,6 +255,11 @@ export default function App() {
       setStatus('')
       setBusy(current ? '正在载入 ' + current.image.name : '准备工作区')
       try {
+        if (current && !isWarm(current) && recent) {
+          // Let arrow repeats settle before starting a CPU-heavy decode.
+          await new Promise((resolve) => setTimeout(resolve, 105))
+          signal.throwIfAborted()
+        }
         const loaded = current ? await loadShot(current, signal, setPoster) : await load(null, signal)
         signal.throwIfAborted()
         if (current) loaded.id = current.key
@@ -282,13 +296,23 @@ export default function App() {
     if (directory.current) directory.current.setAttribute('webkitdirectory', '')
   }, [])
   useEffect(() => {
-    if (!photo?.cancelOriginal || photo.id !== shot?.key || failed) return
+    if (
+      browse ||
+      !photo?.cancelOriginal ||
+      !(photo.preview.data instanceof Uint16Array) ||
+      photo.id !== shot?.key ||
+      failed
+    )
+      return
     const timer = setTimeout(() => void photo.original().catch(() => {}), 900)
     return () => {
       clearTimeout(timer)
       photo.cancelOriginal?.()
     }
-  }, [photo, shot, failed])
+  }, [photo, shot, failed, browse])
+  useEffect(() => {
+    if (shot && !browse) return preload(shots, at)
+  }, [shots, at, browse, shot])
   const openAssets = async (files?: File[]) => {
     const signal = begin()
     setBusy('正在读取照片')
@@ -301,7 +325,20 @@ export default function App() {
       if (!items.length) throw Error('没有找到可打开的照片')
       const entries = await readRecords(items, signal)
       signal.throwIfAborted()
-      await show({ shots: items, records: entries }, 0)
+      const next = { shots: items, records: entries }
+      nextAlbum()
+      setAlbum(next)
+      setFocus(false)
+      setJpg(null)
+      setCompare(false)
+      setCrop(false)
+      setFilm(true)
+      setFailed(false)
+      if (items.length > 1 || !files || files[0]?.webkitRelativePath) {
+        setLibrary({ shots: [], records: entries })
+        setAt(0)
+        setBrowse(true)
+      } else await show(next, 0)
     } catch (e) {
       if (!signal.aborted) notify(e instanceof Error ? e.message : '读取失败，请检查文件夹权限')
     } finally {
@@ -316,7 +353,27 @@ export default function App() {
     else directory.current?.click()
   }
   function go(i: number) {
-    if (i >= 0 && i < shots.length && (at !== i || failed)) void show(library, i)
+    if (i >= 0 && i < shots.length && (navigation.current !== i || failed)) void show(library, i)
+  }
+  function back() {
+    if (!album.shots.length) return
+    begin()
+    setBusy('')
+    setJpg(null)
+    setCompare(false)
+    setFailed(false)
+    setFocus(false)
+    setBrowse(true)
+  }
+  function galleryRate(s: Shot, patch: Partial<Pick>) {
+    const entry = album.records.get(s.key)!
+    const next = { ...entry.mark, ...patch }
+    markShot(s, entry, next, identify, (message) => {
+      if (currentKey.current === s.key) setStatus(message)
+      if (message.includes('失败') || message.includes('异常')) notify(message)
+    })
+    if (s === shot) setMark(next)
+    refresh()
   }
   async function toggleCamera() {
     if (jpg) {
@@ -350,7 +407,7 @@ export default function App() {
     })
   }, [shot, photo, mark, edit, state.start, records, locked, notify])
   function rate(patch: Partial<Pick>) {
-    if (!locked && shot) setMark({ ...mark, ...patch })
+    if (shot && !failed && !jpg) galleryRate(shot, patch)
   }
   function onEdit(next: Edit, preview = false) {
     if (!locked) dispatch({ kind: preview ? 'preview' : 'set', edit: next })
@@ -395,19 +452,21 @@ export default function App() {
     ? cropRect((jpg ?? photo).full.width, (jpg ?? photo).full.height, jpg ? empty.geo : edit.geo)
     : null
   const portrait = !!box && box.width <= box.height
-  const safe =
-    portrait || avoid || !!picker || compare || panel === 'crop' || magnified || tray === 'film' || !!jpg
-  const toggleTray = (next: Tray) => {
-    setTray((v) => (v === next ? 'none' : next))
+  const viewing = hideGroup ? { ...edit, tone: { ...edit.tone, ...groups[hideGroup] } } : edit
+  function paste() {
+    if (clipboard && !locked) {
+      onEdit({ ...clipboard, geo: edit.geo })
+      notify('已粘贴调色 · 保留当前构图')
+    }
+  }
+  function copy() {
+    setClipboard(edit)
+    notify('已复制调整 · 可粘贴到下一张')
   }
   const toggleFocus = () => {
     setInfo(false)
     setPicker(null)
     setFocus((v) => !v)
-  }
-  const togglePanel = (next: Tool) => {
-    setPicker(null)
-    setPanel((v) => (v === next ? null : next))
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -425,14 +484,17 @@ export default function App() {
         else input.current?.click()
         return
       }
+      if (browse || e.target instanceof HTMLSelectElement) return
+      if (state.start && (k === 'arrowleft' || k === 'arrowright' || k === 'escape')) return
       if (k === 'escape') {
         if (picker) {
           setPicker(null)
           return
         }
         if (!focus && !compare && !info && !jpg && !drag) {
-          if (tray === 'film' || tray === 'versions') setTray('cue')
-          else if (panel) setPanel(null)
+          if (crop) setCrop(false)
+          else back()
+          return
         }
         setFocus(false)
         setCompare(false)
@@ -443,7 +505,22 @@ export default function App() {
       }
       if (!cmd && !(e.target instanceof HTMLInputElement) && (k === 'arrowleft' || k === 'arrowright')) {
         e.preventDefault()
-        go(at + (k === 'arrowleft' ? -1 : 1))
+        go(navigation.current + (k === 'arrowleft' ? -1 : 1))
+        return
+      }
+      if (!cmd && shot && !jpg) {
+        if (/^[0-5]$/.test(k)) {
+          rate({ stars: Number(k) })
+          return
+        }
+        if ((k === 'p' || k === 'x') && !e.repeat) {
+          const flag = k === 'p' ? 'yes' : 'no'
+          rate({ flag: mark.flag === flag ? '' : flag })
+          return
+        }
+      }
+      if (!cmd && k === 'g' && !e.repeat) {
+        setFilm((v) => !v)
         return
       }
       if (!photo || busy) return
@@ -460,10 +537,18 @@ export default function App() {
         e.preventDefault()
         toggleFocus()
       }
-      if (!cmd && k === 'v' && !portrait && !e.repeat) setAvoid((v) => !v)
-      if (!cmd && k === 'g' && !e.repeat) toggleTray('film')
       if (!cmd && k === 'j' && !e.repeat) void toggleCamera()
       if (locked) return
+      if (cmd && k === 'c') {
+        e.preventDefault()
+        copy()
+        return
+      }
+      if (cmd && k === 'v') {
+        e.preventDefault()
+        paste()
+        return
+      }
       if (!cmd && k === 'w' && !e.repeat) {
         const both = !(warnings.shadows && warnings.highlights)
         setWarnings({ shadows: both, highlights: both })
@@ -478,15 +563,58 @@ export default function App() {
         e.preventDefault()
         setExporting(true)
       } else if (!cmd && k === 'y') setCompare((v) => !v)
-      else if (!cmd && /^[0-5]$/.test(k)) rate({ stars: Number(k) })
-      else if (!cmd && (k === 'p' || k === 'x') && !e.repeat) {
-        const choice = k === 'p' ? 'yes' : 'no'
-        rate({ flag: mark.flag === choice ? '' : choice })
-      }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const brand = (
+    <div className="head-side" data-tauri-drag-region>
+      <div className="brand">
+        <Scan size={25} strokeWidth={1.8} />
+        <span>FrameCue</span>
+      </div>
+      <i className="divider" />
+      {album.shots.length > 0 && !browse ? (
+        <button className="back-library" onClick={back}>
+          <ChevronLeft />
+          图库
+        </button>
+      ) : null}
+      <button
+        disabled={!!busy}
+        className="open-button"
+        title="打开照片 (⌘/Ctrl O)"
+        aria-label="打开"
+        onClick={() => input.current?.click()}
+      >
+        <Images />
+        <span>打开</span>
+      </button>
+      <button
+        className="open-folder"
+        disabled={!!busy}
+        title="打开文件夹 (⌘/Ctrl ⇧ O)"
+        aria-label="打开文件夹"
+        onClick={openFolder}
+      >
+        <FolderOpen />
+        <span>文件夹</span>
+      </button>
+    </div>
+  )
+  const controls = nativeControls && win && (
+    <div className="win-controls">
+      <button aria-label="最小化" onClick={() => win?.minimize()}>
+        <Minus />
+      </button>
+      <button aria-label="最大化或还原" onClick={() => win?.toggleMaximize()}>
+        <Square />
+      </button>
+      <button aria-label="关闭窗口" onClick={() => win?.close()}>
+        <X />
+      </button>
+    </div>
+  )
   return (
     <main
       className={'app' + (light ? ' light' : '') + (focus ? ' focused' : '')}
@@ -538,38 +666,28 @@ export default function App() {
           e.target.value = ''
         }}
       />
+      {!!album.shots.length && (
+        <Gallery
+          key={albumId}
+          shots={album.shots}
+          records={album.records}
+          current={shot}
+          visible={browse}
+          brand={brand}
+          controls={controls}
+          windows={nativeControls}
+          revision={revision}
+          open={openFolder}
+          edit={(list, i) => void show({ shots: list, records: album.records }, i)}
+          rate={galleryRate}
+        />
+      )}
       <header
-        hidden={focus}
+        hidden={focus || browse}
         className={nativeControls ? 'topbar windows' : 'topbar'}
         data-tauri-drag-region
       >
-        <div className="head-side" data-tauri-drag-region>
-          <div className="brand">
-            <Scan size={25} strokeWidth={1.8} />
-            <span>FrameCue</span>
-          </div>
-          <i className="divider" />
-          <button
-            disabled={!!busy}
-            className="open-button"
-            title="打开照片 (⌘/Ctrl O)"
-            aria-label="打开"
-            onClick={() => input.current?.click()}
-          >
-            <Images />
-            <span>打开</span>
-          </button>
-          <button
-            className="open-folder"
-            disabled={!!busy}
-            title="打开文件夹 (⌘/Ctrl ⇧ O)"
-            aria-label="打开文件夹"
-            onClick={openFolder}
-          >
-            <FolderOpen />
-            <span>文件夹</span>
-          </button>
-        </div>
+        {brand}
         <div className="document">
           {shots.length > 1 && (
             <button disabled={!at} aria-label="上一张" onClick={() => go(at - 1)}>
@@ -702,6 +820,7 @@ export default function App() {
               onClick={() => setCompare(!compare)}
             >
               <Columns2 />
+              <span>对比</span>
             </button>
             <button
               className="theme"
@@ -730,77 +849,51 @@ export default function App() {
             <span>导出</span>
           </button>
         </div>
-        {nativeControls && win && (
-          <div className="win-controls">
-            <button aria-label="最小化" onClick={() => win?.minimize()}>
-              <Minus />
-            </button>
-            <button aria-label="最大化或还原" onClick={() => win?.toggleMaximize()}>
-              <Square />
-            </button>
-            <button aria-label="关闭窗口" onClick={() => win?.close()}>
-              <X />
-            </button>
-          </div>
-        )}
+        {controls}
       </header>
-      {photo && (
+      {!browse && photo && (
         <div
           className="workspace"
           style={{ '--ratio': box ? box.width / box.height : 1 } as React.CSSProperties}
-          data-tool={panel && !jpg ? panel : 'none'}
           data-side={right ? 'right' : 'left'}
-          data-safe={safe}
           data-portrait={portrait}
-          data-camera={!!jpg}
-          data-tray={jpg && tray !== 'film' ? 'none' : tray}
+          data-film={film}
         >
-          {!focus && !jpg && (
-            <ToolRail
-              tool={panel}
-              toggle={togglePanel}
-              versions={tray === 'versions'}
-              showVersions={() => setTray(tray === 'versions' ? 'cue' : 'versions')}
-              locked={locked}
-            />
-          )}
-
           <Canvas
             rgb={rgb}
             warnings={warnings}
-            pick={!locked && panel && !focus ? picker : null}
+            pick={!locked && !focus ? picker : null}
             photo={jpg ?? photo}
             poster={poster}
             roll={{ shots, records, index: at, go, mark, rate, locked, changed: !equal(edit, empty) }}
             camera={!!jpg}
             toggleCamera={() => void toggleCamera()}
             loading={!!busy || failed}
-            edit={jpg ? empty : edit}
+            edit={jpg ? empty : viewing}
             light={light}
             hist={hist}
             compare={compare}
-            tray={tray}
-            setTray={setTray}
-            notify={notify}
-            onZoom={setMagnified}
-            avoid={avoid}
-            safe={safe}
-            portrait={portrait}
-            toggleAvoid={() => setAvoid(!avoid)}
+            film={film}
+            toggleFilm={() => setFilm(!film)}
             focus={focus}
             flipFocus={toggleFocus}
             setTone={setTone}
             dragging={!!state.start}
           />
-          <div className="side glass" hidden={focus || !panel || !!jpg} inert={locked}>
+          <div className="side glass" hidden={focus} inert={locked}>
             <Panel
               rgb={rgb}
               toggleRgb={() => setRgb((v) => !v)}
-              tab={panel ?? 'adjust'}
-              close={() => {
+              crop={crop}
+              toggleCrop={() => {
                 setPicker(null)
-                setPanel(null)
+                setCrop(!crop)
               }}
+              copy={copy}
+              paste={paste}
+              copied={!!clipboard}
+              notify={notify}
+              hide={setHideGroup}
               right={right}
               flip={() => setRight((v) => !v)}
               warnings={warnings}
@@ -824,7 +917,7 @@ export default function App() {
           松开以打开照片
         </div>
       )}
-      {failed && !jpg && !busy && (
+      {!browse && failed && !jpg && !busy && (
         <div className="load-error">
           <span>无法显影这张照片</span>
           <button onClick={() => go(at)}>重试</button>
@@ -833,7 +926,7 @@ export default function App() {
         </div>
       )}
       {!!busy && (
-        <div role="status" className="loading">
+        <div role="status" className={shot && !browse ? 'loading switching' : 'loading'}>
           <LoaderCircle className="spin" />
           <span>{busy}</span>
         </div>

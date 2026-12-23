@@ -1,6 +1,6 @@
 import init from 'libraw-wasm-nothread/dist/libraw.js'
 import type { ThumbnailImageData } from 'libraw-wasm-nothread'
-import { rawSettings, sensorCrop, halfCrop } from './sensor'
+import { rawSettings, sensorCrop, halfCrop, previewJpeg } from './sensor'
 import { matchCamera, r8Curve } from './camera'
 import { develop, resize, type Frame } from './engine'
 import { empty } from './model'
@@ -29,6 +29,7 @@ self.onmessage = async ({
 }: {
   data: {
     buffer: ArrayBuffer
+    dimensions?: boolean
     thumbnail?: boolean
     fast?: boolean
     poster?: boolean
@@ -43,6 +44,25 @@ self.onmessage = async ({
       const m = raw.metadata(true)
       if (!m?.width || !m.height || m.width * m.height > 50_000_000)
         throw Error('不支持此 RAW 文件的尺寸')
+      if (data.dimensions) {
+        const c = m.raw_inset_crops?.[0],
+          swap = !!(m.flip & 4)
+        const width = swap ? m.height : m.width,
+          height = swap ? m.width : m.height
+        const valid =
+          c?.cwidth &&
+          c.cheight &&
+          c.cleft >= m.left_margin &&
+          c.ctop >= m.top_margin &&
+          c.cleft - m.left_margin + c.cwidth <= width &&
+          c.ctop - m.top_margin + c.cheight <= height
+        self.postMessage(
+          valid
+            ? { width: swap ? c.cheight : c.cwidth, height: swap ? c.cwidth : c.cheight }
+            : { width: m.width, height: m.height },
+        )
+        return
+      }
       const r8 = /^(Canon )?EOS R8$/i.test(m.camera_model?.trim() ?? '')
       const crop = data.fast && r8 ? halfCrop(m) : undefined
       if (data.fast && !crop) {
@@ -52,7 +72,7 @@ self.onmessage = async ({
       if (data.thumbnail) {
         const thumb = raw.thumbnailData()
         if (thumb?.format !== 'jpeg') throw Error('缺少 JPEG 预览')
-        const bytes = new Uint8Array(thumb.data)
+        const bytes = previewJpeg(new Uint8Array(thumb.data))
         self.postMessage({ bytes, flip: m.flip }, { transfer: [bytes.buffer] })
         return
       }
@@ -61,7 +81,7 @@ self.onmessage = async ({
         try {
           thumb = raw.thumbnailData()
           if (data.poster && thumb?.format === 'jpeg') {
-            const bytes = new Uint8Array(thumb.data)
+            const bytes = previewJpeg(new Uint8Array(thumb.data))
             self.postMessage({ poster: bytes, flip: m.flip }, { transfer: [bytes.buffer] })
           }
         } catch {

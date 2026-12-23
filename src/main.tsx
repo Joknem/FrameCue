@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles.css'
 import './workspace.css'
+import './gallery.css'
 import mark from './assets/mark.svg?inline'
 import { isTauri } from '@tauri-apps/api/core'
 

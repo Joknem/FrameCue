@@ -82,3 +82,31 @@ export function sensorCrop(rgb: RawImageData, m: Metadata) {
   }
   return { width, height, data }
 }
+
+// Browsers automatically rotate a JPEG with EXIF. LibRaw also supplies the
+// camera orientation, so omit the embedded EXIF segment on preview copies only.
+export function previewJpeg(bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes[0] !== 255 || bytes[1] !== 216) return bytes
+  for (let i = 2; i + 4 <= bytes.length && bytes[i] === 255;) {
+    const marker = bytes[i + 1]
+    if (marker === 0xda || marker === 0xd9) break
+    const length = bytes[i + 2] * 256 + bytes[i + 3]
+    const end = i + length + 2
+    if (length < 2 || end > bytes.length) break
+    if (
+      marker === 0xe1 &&
+      length >= 8 &&
+      bytes[i + 4] === 69 &&
+      bytes[i + 5] === 120 &&
+      bytes[i + 6] === 105 &&
+      bytes[i + 7] === 102
+    ) {
+      const out = new Uint8Array(bytes.length - length - 2)
+      out.set(bytes.subarray(0, i))
+      out.set(bytes.subarray(end), i)
+      return out
+    }
+    i = end
+  }
+  return bytes
+}

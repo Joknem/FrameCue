@@ -65,6 +65,7 @@ export default function CueTray({
         onSubmit={(e) => {
           e.preventDefault()
           run()
+          e.currentTarget.querySelector('input')?.blur()
         }}
       >
         <button

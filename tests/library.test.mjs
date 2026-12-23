@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { organize, webAsset } from '../src/library.ts'
-import { autoSave, readRecords, restore } from '../src/records.ts'
+import { autoSave, readRecords, restore, markShot, waitForWrites } from '../src/records.ts'
 import { empty, looks } from '../src/model.ts'
 import { serialize } from '../src/recipe.ts'
 
@@ -95,4 +95,55 @@ test('curve preview reads old local edits without replacing the v0.2 copy', asyn
   assert.equal(memory.get(legacyKey), legacy)
   const restored = (await readRecords([shot], signal)).get(shot.key)
   assert.deepEqual(restore(restored, photo), trial)
+})
+
+test('rapid ratings merge while metadata loads and preserve existing edits', async () => {
+  const [shot] = await organize([asset('ratings/portrait.CR3')])
+  const src = { name: 'portrait.CR3', full: { width: 4000, height: 6000 } }
+  const before = { ...empty, tone: looks[3].settings }
+  const entry = (await readRecords([shot], signal)).get(shot.key)
+  autoSave(shot, entry, src, before, { flag: '', stars: 1 }, () => {})
+  const pending = (await readRecords([shot], signal)).get(shot.key)
+  let calls = 0
+  const get = async () => {
+    calls++
+    return src
+  }
+  for (const stars of [2, 3, 5]) markShot(shot, pending, { flag: 'yes', stars }, get, () => {})
+  assert.equal(pending.mark.stars, 5)
+  await waitForWrites()
+  const saved = (await readRecords([shot], signal)).get(shot.key)
+  assert.equal(calls, 1)
+  assert.deepEqual(saved.mark, { flag: 'yes', stars: 5 })
+  assert.deepEqual(restore(saved, src), before)
+})
+test('metadata failure does not overwrite existing edits and can be retried', async () => {
+  const [shot] = await organize([asset('ratings/offline.jpg')])
+  const entry = (await readRecords([shot], signal)).get(shot.key)
+  let message
+  const notify = (text) => {
+    message = text
+  }
+  const mark = { flag: 'yes', stars: 5 }
+  markShot(
+    shot,
+    entry,
+    mark,
+    async () => {
+      throw Error()
+    },
+    notify,
+  )
+  await waitForWrites()
+  assert.ok(message.includes('失败'))
+  assert.equal(entry.text, undefined)
+  markShot(
+    shot,
+    entry,
+    mark,
+    async () => ({ name: 'offline.jpg', full: { width: 3, height: 2 } }),
+    notify,
+  )
+  await waitForWrites()
+  assert.deepEqual(JSON.parse(entry.text).mark, mark)
 })
