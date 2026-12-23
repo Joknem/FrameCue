@@ -528,6 +528,7 @@ export default function App() {
               <div className="scrim" onClick={() => setInfo(false)} />
               <div className="info pop">
                 <strong>{photo.name}</strong>
+                {edit.curves && <span>自定义曲线 · 记录需用 FrameCue v0.3 或更高版本打开</span>}
                 <span>
                   {photo.full.width} × {photo.full.height} · {photo.type} ·{' '}
                   {photo.full.data instanceof Uint16Array ? '16 位' : '8 位'}

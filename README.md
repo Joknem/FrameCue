@@ -17,7 +17,9 @@ A local-first RAW photo editor for Windows and macOS.</p>
 
 ![FrameCue 深色工作区，右侧是光线与颜色面板，下方是片语指令和风格预览](docs/FrameCue.jpg)
 
-**v0.2.0 预览版** · Windows x64 已实测 · macOS 待实机验证 · 可在浏览器离线运行
+> **开发分支 · v0.3.0-alpha.1**　[试用 RGB 曲线与查看验收计划](docs/v0.3.md)。含曲线的编辑记录需要新版打开。Web 预览会保留 v0.2 的本机记录。需要 v0.2 源码时请切换到 [v0.2.0 标签](https://github.com/Joknem/FrameCue/tree/v0.2.0)。
+
+**v0.2.0 基线** · Windows x64 已实测 · macOS 待实机验证 · 可在浏览器离线运行
 
 FrameCue 从佳能 EOS R8 的 RAW + JPEG 工作流出发。打开照片文件夹，先在胶片条里选片，再用滑块或一句中文调整光线和色彩，最后导出副本。无需建立图库、注册账号或上传原片。
 

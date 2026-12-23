@@ -1,3 +1,4 @@
+import { curveTable, lookup } from './curves.ts'
 import { cropRect, limit, type Edit } from './model.ts'
 export interface Frame {
   width: number
@@ -61,7 +62,7 @@ const fromSrgb = Float64Array.from({ length: 256 }, (_, i) => {
 })
 
 // The same tone transform is used for the small previews and the full resolution output.
-export function develop(src: Frame, { tone: t, geo }: Edit, target?: ImageData) {
+export function develop(src: Frame, { tone: t, geo, curves }: Edit, target?: ImageData) {
   const { width, height, left, top } = cropRect(src.width, src.height, geo)
   const pixels = src.data,
     linear = pixels instanceof Uint16Array,
@@ -89,12 +90,18 @@ export function develop(src: Frame, { tone: t, geo }: Edit, target?: ImageData) 
     const i = Math.floor(s)
     return camera[i] + (s - i) * (camera[i + 1] - camera[i])
   }
+  // Fold channel curves into the per-channel LUTs. A neutral edit uses
+  // exactly the v0.2 path, with no additional per-pixel operations.
+  const master = curves?.rgb && curveTable(curves.rgb)
+  const red = curves?.red && curveTable(curves.red)
+  const green = curves?.green && curveTable(curves.green)
+  const blue = curves?.blue && curveTable(curves.blue)
   const curve = new Float32Array(256)
   for (let i = 0; i < lutR.length; i++) {
     const raw = linear ? i : fromSrgb[i]
-    lutR[i] = encode(raw * gainR)
-    lutG[i] = encode(raw * gainG)
-    lutB[i] = encode(raw * gainB)
+    lutR[i] = lookup(red, lookup(master, encode(raw * gainR)))
+    lutG[i] = lookup(green, lookup(master, encode(raw * gainG)))
+    lutB[i] = lookup(blue, lookup(master, encode(raw * gainB)))
   }
   for (let n = 0; n < 256; n++) {
     const i = n / 255,

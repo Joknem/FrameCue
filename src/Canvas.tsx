@@ -421,7 +421,9 @@ export default function Canvas({
           </button>
         </div>
       </div>
-      {!focus && styles && <Filmstrip roll={roll} photo={photo} tone={edit.tone} setTone={setTone} />}
+      {!focus && styles && (
+        <Filmstrip roll={roll} photo={photo} tone={edit.tone} curves={edit.curves} setTone={setTone} />
+      )}
     </section>
   )
 }

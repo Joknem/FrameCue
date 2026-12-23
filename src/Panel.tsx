@@ -1,7 +1,15 @@
-import { useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import {
   ChevronDown,
   Crop,
+  ChartSpline,
   FlipHorizontal2,
   RotateCcw,
   RotateCw,
@@ -9,6 +17,7 @@ import {
   Sun,
   Blend,
 } from 'lucide-react'
+import CurveEditor from './CurveEditor'
 import { fields, type Field, keys, ratios, cropRect, type Edit, defaults } from './model'
 import type { Photo } from './engine'
 
@@ -126,7 +135,12 @@ type Props = {
   modified: boolean
 }
 export default function Panel({ photo, edit, hist, onEdit, commit, reset, modified }: Props) {
-  const [crop, setCrop] = useState(false)
+  const [tab, setTab] = useState<'adjust' | 'curve' | 'crop'>('adjust')
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0
+  }, [tab])
+  const crop = tab === 'crop'
   const { geo, tone } = edit
   const box = cropRect(photo.full.width, photo.full.height, geo)
   function field(k: Field) {
@@ -156,16 +170,20 @@ export default function Panel({ photo, edit, hist, onEdit, commit, reset, modifi
   return (
     <aside className="inspector" aria-label="编辑面板">
       <div className="switch tabs">
-        <button aria-pressed={!crop} onClick={() => setCrop(false)}>
+        <button aria-pressed={tab === 'adjust'} onClick={() => setTab('adjust')}>
           <SlidersHorizontal />
           调整
         </button>
-        <button aria-pressed={crop} onClick={() => setCrop(true)}>
+        <button aria-pressed={tab === 'curve'} onClick={() => setTab('curve')}>
+          <ChartSpline />
+          曲线
+        </button>
+        <button aria-pressed={crop} onClick={() => setTab('crop')}>
           <Crop />
           裁剪
         </button>
       </div>
-      <div className="inspector-body">
+      <div className="inspector-body" ref={body}>
         <div className="plot">
           <canvas ref={hist} width={600} height={160} aria-label="RGB 直方图" />
         </div>
@@ -186,7 +204,10 @@ export default function Panel({ photo, edit, hist, onEdit, commit, reset, modifi
             </>
           )}
         </div>
-        <div hidden={crop}>
+        {tab === 'curve' && (
+          <CurveEditor key={photo.id} photo={photo} edit={edit} onEdit={onEdit} commit={commit} />
+        )}
+        <div hidden={tab !== 'adjust'}>
           <Group title="光线" icon={<Sun />}>
             {keys.slice(0, 6).map(field)}
           </Group>

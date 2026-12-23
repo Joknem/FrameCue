@@ -1,3 +1,4 @@
+import { readCurves } from './curves.ts'
 import type { Photo } from './engine'
 import { type Edit, fields, keys, ratios, neutral } from './model.ts'
 
@@ -8,7 +9,11 @@ export function serialize(
   details?: { mark: import('./library').Pick; bytes: number; updated: number },
 ) {
   const source = { name: photo.name, width: photo.full.width, height: photo.full.height }
-  return JSON.stringify({ format: 'FrameCue', version: 1, source, edit, ...details }, null, 2)
+  return JSON.stringify(
+    { format: 'FrameCue', version: edit.curves ? 2 : 1, source, edit, ...details },
+    null,
+    2,
+  )
 }
 
 export function parseRecipe(text: string, photo: Source): Edit {
@@ -19,7 +24,7 @@ export function parseRecipe(text: string, photo: Source): Edit {
   } catch {
     throw invalid()
   }
-  if (input?.format !== 'FrameCue' || input.version !== 1) throw invalid()
+  if (input?.format !== 'FrameCue' || ![1, 2].includes(input.version)) throw invalid()
   const { source, edit } = input
   if (
     source?.name !== photo.name ||
@@ -41,5 +46,8 @@ export function parseRecipe(text: string, photo: Source): Edit {
     ![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)
   )
     throw invalid()
-  return { tone, geo: { angle, mirror, ratio, x, y } }
+  const result: Edit = { tone, geo: { angle, mirror, ratio, x, y } }
+  if (input.version === 2) result.curves = readCurves(edit.curves)
+  else if (edit.curves !== undefined) throw invalid()
+  return result
 }

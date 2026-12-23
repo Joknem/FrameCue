@@ -1,0 +1,164 @@
+.curve-editor {
+  --ink: var(--gold);
+  padding-bottom: 20px;
+  border-top: 1px solid var(--line);
+}
+.curve-editor[data-channel='red'] {
+  --ink: #ed7269;
+}
+.curve-editor[data-channel='green'] {
+  --ink: #58b77f;
+}
+.curve-editor[data-channel='blue'] {
+  --ink: #6299ef;
+}
+.curve-header,
+.curve-values {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.curve-header {
+  height: 44px;
+  font-size: 13.5px;
+}
+.curve-header .curve-reset {
+  height: 26px;
+  color: var(--sub);
+  font-size: 11px;
+  gap: 5px;
+}
+.curve-reset svg,
+.curve-values svg {
+  width: 14px;
+  height: 14px;
+}
+.curve-modes button {
+  padding: 0 4px;
+  gap: 4px;
+  font-size: 12px;
+  height: 25px;
+}
+.curve-modes i:not(.rgb) {
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+}
+.curve-modes .red {
+  background: #ed7269;
+}
+.curve-modes .green {
+  background: #58b77f;
+}
+.curve-modes .blue {
+  background: #6299ef;
+}
+.curve-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+.curve-grid {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 10px;
+  background: var(--inset);
+  margin-top: 13px;
+}
+.curve-grid svg {
+  background:
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 25% 25%;
+  width: 100%;
+  display: block;
+  overflow: visible;
+  touch-action: none;
+  cursor: crosshair;
+  box-shadow: inset -1px -1px 0 var(--line);
+}
+.curve-grid svg:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: 8px;
+}
+.curve-histogram {
+  fill: var(--ink);
+  opacity: 0.14;
+}
+.curve-guide {
+  stroke: var(--sub);
+  stroke-dasharray: 4;
+  opacity: 0.6;
+}
+.curve-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.curve-grid circle {
+  stroke-width: 2;
+  fill: var(--face);
+  stroke: var(--ink);
+  cursor: grab;
+}
+.curve-grid circle.active,
+.curve-grid circle:hover {
+  fill: var(--ink);
+  stroke: var(--fg);
+}
+.curve-values {
+  justify-content: flex-start;
+  color: var(--sub);
+  font-size: 12px;
+  gap: 18px;
+  margin: 4px 0;
+}
+.curve-values b {
+  font-weight: 500;
+  color: var(--fg);
+  padding-left: 5px;
+}
+.curve-values button {
+  margin-left: auto;
+}
+#curve-help {
+  font-size: 11px;
+  color: var(--sub);
+  line-height: 1.7;
+}
+#curve-help span {
+  display: block;
+}
+.curve-presets {
+  display: flex;
+  gap: 6px;
+  margin: 15px 0 11px;
+}
+.curve-presets button {
+  flex: 1;
+  padding: 6px 1px;
+  flex-direction: column;
+  height: auto;
+  border: 1px solid var(--edge);
+  background: var(--hover);
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text);
+}
+.curve-presets svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 17;
+}
+.curve-all {
+  width: 100%;
+  color: var(--sub);
+}
+.inspector .tabs button {
+  padding-inline: 3px;
+  gap: 4px;
+}

@@ -71,3 +71,28 @@ test('companion records are portable, invalid or mismatched ones remain untouche
     if (text === record) assert.deepEqual(entry.mark, mark)
   }
 })
+
+test('curve preview reads old local edits without replacing the v0.2 copy', async () => {
+  const [shot] = await organize([asset('trial/demo.cr3')])
+  const photo = { name: 'demo.cr3', full: { width: 6000, height: 4000 } }
+  const original = { ...empty, tone: looks[2].settings }
+  const legacyKey = 'framecue.v2.' + shot.key
+  const legacy = serialize(photo, original)
+  memory.set(legacyKey, legacy)
+  const entry = (await readRecords([shot], signal)).get(shot.key)
+  assert.deepEqual(restore(entry, photo), original)
+  const trial = {
+    ...original,
+    curves: {
+      rgb: [
+        [0, 0],
+        [140, 150],
+        [255, 255],
+      ],
+    },
+  }
+  autoSave(shot, entry, photo, trial, entry.mark, () => {})
+  assert.equal(memory.get(legacyKey), legacy)
+  const restored = (await readRecords([shot], signal)).get(shot.key)
+  assert.deepEqual(restore(restored, photo), trial)
+})

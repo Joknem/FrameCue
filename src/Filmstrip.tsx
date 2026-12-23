@@ -1,3 +1,4 @@
+import type { Curves } from './curves'
 import { useEffect, useRef, useState } from 'react'
 import {
   Star,
@@ -132,20 +133,22 @@ function Tile({
 function Look({
   photo,
   tone,
+  curves,
   selected,
   label,
   apply,
 }: {
   photo: Photo
   tone: Tone
+  curves?: Curves
   selected: boolean
   label: string
   apply: () => void
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    paint(ref.current!, develop(photo.thumb, { geo: defaults, tone }))
-  }, [photo, tone])
+    paint(ref.current!, develop(photo.thumb, { geo: defaults, tone, curves }))
+  }, [photo, tone, curves])
   return (
     <button aria-pressed={selected} onClick={apply}>
       <canvas ref={ref} aria-hidden />
@@ -173,11 +176,13 @@ export default function Filmstrip({
   roll,
   photo,
   tone,
+  curves,
   setTone,
 }: {
   roll: Roll
   photo: Photo
   tone: Tone
+  curves?: Curves
   setTone: (tone: Tone) => void
 }) {
   const { shots, index, go, mark, records, rate, locked } = roll
@@ -293,6 +298,7 @@ export default function Filmstrip({
                   key={name}
                   photo={photo}
                   tone={settings}
+                  curves={curves}
                   selected={JSON.stringify(settings) === JSON.stringify(tone)}
                   label={name}
                   apply={() => setTone(settings)}

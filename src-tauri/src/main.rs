@@ -19,7 +19,7 @@ fn persist(source: &Path, text: &str, previous: Option<&str>) -> Result<(), Stri
     }
     let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if doc["format"] != "FrameCue"
-        || doc["version"] != 1
+        || !matches!(doc["version"].as_u64(), Some(1 | 2))
         || doc["source"]["name"] != name
         || doc["bytes"] != meta.len()
         || !doc["edit"].is_object()
@@ -36,7 +36,7 @@ fn persist(source: &Path, text: &str, previous: Option<&str>) -> Result<(), Stri
         }
         let earlier: serde_json::Value = serde_json::from_str(old).map_err(|e| e.to_string())?;
         if earlier["format"] != "FrameCue"
-            || earlier["version"] != 1
+            || !matches!(earlier["version"].as_u64(), Some(1 | 2))
             || earlier["source"] != doc["source"]
         {
             return Err("Unrecognized sidecar".into());
@@ -92,7 +92,9 @@ mod tests {
             r#"{"format":"FrameCue","version":1,"source":{"name":"IMG.CR3"},"bytes":5,"edit":{}}"#;
         persist(&image, doc, None).unwrap();
         assert!(persist(&image, doc, None).is_err());
-        let next = format!("{doc}\n");
+        let next = doc.replace("\"version\":1", "\"version\":2");
+        let unknown = doc.replace("\"version\":1", "\"version\":3");
+        assert!(persist(&image, &unknown, Some(doc)).is_err());
         persist(&image, &next, Some(doc)).unwrap();
         assert!(persist(&image, doc, Some(doc)).is_err());
         assert_eq!(fs::read_to_string(record).unwrap(), next);

@@ -16,7 +16,7 @@ const pending = new Map<string, Promise<void>>()
 export function waitForWrites() {
   return Promise.all([...pending.values()])
 }
-const storageKey = (shot: Shot) => 'framecue.v2.' + shot.key
+const storageKey = (shot: Shot) => 'framecue.v3.' + shot.key
 
 function parse(text: string, shot: Shot) {
   const data = JSON.parse(text)
@@ -43,7 +43,9 @@ export async function readRecords(shots: Shot[], signal: AbortSignal) {
     const entry: Entry = { mark: noPick }
     let updated = 0
     try {
-      const text = localStorage.getItem(storageKey(shot))
+      // Keep v0.2 autosaves intact when trying the new curve format.
+      const text =
+        localStorage.getItem(storageKey(shot)) ?? localStorage.getItem('framecue.v2.' + shot.key)
       if (text) {
         const saved = parse(text, shot)
         updated = saved.updated
