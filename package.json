@@ -1,0 +1,39 @@
+{
+  "name": "framecue",
+  "version": "0.2.0",
+  "private": true,
+  "description": "FrameCue 片语 · A local-first photo editor",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Joknem/FrameCue.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "tauri": "tauri",
+    "format": "prettier --write src tests vite.config.ts build-libraw.ts index.html"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "@tauri-apps/plugin-fs": "2.8.0",
+    "libraw-wasm-nothread": "1.6.0-nothread.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.0",
+    "vite": "^8.0.0",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

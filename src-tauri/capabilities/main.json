@@ -1,0 +1,14 @@
+{
+  "identifier":"main",
+  "description":"Window controls, browsing user-selected folders and saving copies to chosen destinations.",
+  "windows":["main"],
+  "permissions":[
+    "core:window:allow-start-dragging","core:window:allow-minimize",
+    "core:window:allow-toggle-maximize","core:window:allow-close","core:window:allow-destroy",
+    "core:window:allow-set-decorations",
+    "core:event:default","core:resources:allow-close",
+    "dialog:allow-save","dialog:allow-open","fs:allow-write-file",
+    "fs:allow-read-dir","fs:allow-read-file","fs:allow-stat",
+    "fs:allow-open","fs:allow-read"
+  ]
+}

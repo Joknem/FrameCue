@@ -1,0 +1,124 @@
+<p align="center">
+  <img src="src/assets/mark.svg" width="80" height="80" alt="FrameCue">
+</p>
+
+<h1 align="center">FrameCue · 片语</h1>
+
+<p align="center">本地选片、RAW 显影与非破坏性调色<br>
+A local-first RAW photo editor for Windows and macOS.</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#修第一张照片">修第一张照片</a> ·
+  <a href="#编辑记录和隐私">编辑记录和隐私</a> ·
+  <a href="#构建与测试">构建与测试</a> ·
+  <a href="#路线图">路线图</a>
+</p>
+
+![FrameCue 深色工作区，右侧是光线与颜色面板，下方是片语指令和风格预览](docs/FrameCue.jpg)
+
+**v0.2.0 预览版** · Windows x64 已实测 · macOS 待实机验证 · 可在浏览器离线运行
+
+FrameCue 从佳能 EOS R8 的 RAW + JPEG 工作流出发。打开照片文件夹，先在胶片条里选片，再用滑块或一句中文调整光线和色彩，最后导出副本。无需建立图库、注册账号或上传原片。
+
+## 快速开始
+
+安装 Node.js 24 和 npm，克隆仓库后启动 Web 版。
+
+```sh
+git clone https://github.com/Joknem/FrameCue.git
+cd FrameCue
+npm ci
+npm run dev
+```
+
+打开终端显示的地址即可用示例照片试修。想在断网时使用，可执行 `npm run build`，再直接打开生成的 `dist/index.html`。这个单文件包含界面、示例和 RAW 解码器。
+
+需要把编辑记录自动写到照片旁边时，请[运行桌面版](#构建与测试)。
+
+## 修第一张照片
+
+1. **选片**　点击「文件夹」读取照片和子目录，或用「打开」选择文件。胶片条会按需生成缩略图。同目录中主文件名相同、拍摄时间匹配且配对唯一的 RAW 和 JPEG 共用一格。缺少时间或匹配不明确时分开显示。
+2. **比较**　按 `J` 看配对的相机直出，再按一次回到编辑。按 `Y` 拖动分界线，比较默认显影和当前调整。两种对照分别回答「相机拍出来是什么样」和「我改了什么」。
+3. **调色**　从「原色」开始，拖动滑块或点击数值输入，双击滑轨复位。也可以在片语栏输入「提亮暗部，保留高光」「稍微暖一点」或「黑白，高对比」。指令由本地规则解析，结果可以撤销。当前版本没有接入 AI 模型。
+4. **构图与导出**　在「裁剪」中调整比例、取景位置、旋转和镜像。导出 JPEG 或 PNG 副本，可选长边和 JPEG 画质，默认使用裁剪后的完整尺寸。
+
+<details>
+<summary>查看浅色模式和分屏对比</summary>
+
+![浅色工作区，拖动中间的分界线查看调整前后差异](docs/FrameCue-light.jpg)
+
+</details>
+
+### 快捷键
+
+| 操作 | macOS | Windows |
+| --- | --- | --- |
+| 打开照片 / 文件夹 | ⌘ O / ⌘ ⇧ O | Ctrl O / Ctrl Shift O |
+| 保存编辑记录副本 | ⌘ S | Ctrl S |
+| 撤销 / 重做 | ⌘ Z / ⌘ ⇧ Z | Ctrl Z / Ctrl Shift Z |
+| 导出照片 | ⌘ E | Ctrl E |
+| 上一张 / 下一张 | ← / → | ← / → |
+| 星级 / 清星 | 1–5 / 0 | 1–5 / 0 |
+| 精选 / 淘汰 | P / X | P / X |
+| 相机直出 / 分屏 | J / Y | J / Y |
+| 专注 / 放大检查 | F / 空格 | F / 空格 |
+
+再次按旗标键可取消标记。淘汰只做标记，不会删除照片。
+
+## 编辑记录和隐私
+
+| 打开方式 | 调整、星级和旗标保存在何处 |
+| --- | --- |
+| 桌面版「文件夹」 | 首次修改后写入原片旁的 `照片名.CR3.framecue.json`，同时保留本机记录。只浏览不会创建随片文件。 |
+| 桌面版「打开」、拖放或 Web 版 | 自动保存在当前应用或浏览器的本地存储中。换设备、改名或清空缓存前，请从文件名菜单另存记录。 |
+
+- 跨设备时把原片和随片记录一起复制，再用「文件夹」打开。目录只读或记录有冲突时查看面板下方的保存状态，必要时手动另存。
+- 原片只读。随片记录包含文件名、尺寸、调整参数和选片信息，不包含照片像素。分享记录前请检查文件名。导出副本不复制原片 EXIF。
+- 反馈问题时请优先提供复现步骤、相机型号和文件格式。请勿将私人照片、随片记录、含位置或本机目录的截图放入提交或公开 Issue。
+
+## 格式与显影
+
+| 项目 | v0.2 的范围 |
+| --- | --- |
+| RAW | 重点验证 Canon EOS R8 的 CR3 RAW 和 C-RAW。也可尝试 CR2、DNG、ARW、NEF、RAF、ORF、RW2，具体取决于机型和压缩方式。 |
+| 普通照片 | JPEG、PNG、WebP。透明区域铺白。 |
+| 中间数据 | RAW 使用相机白平衡、16 位线性 RGB，关闭解码器自动增亮。预览和导出共享调色算法。 |
+| 输出 | 8 位 SDR，目标为 sRGB。暂未显式嵌入 ICC，未提供 Display P3、HDR 审色或镜头校正。 |
+| 容量 | 单张上限 200 MB、5000 万像素，预览长边最多 1680 像素。全分辨率操作还受设备内存与画布限制。 |
+
+**为什么 CR3 和相机直出仍有差别？** FrameCue 在 EOS R8 上参考内嵌 JPEG 估算全局明暗曲线，缺少可用预览时使用 R8 基础曲线。显影不依赖外部同名 JPEG。照片风格、局部优化和降噪处理仍可能与相机不同。点击顶部文件名可查看当前显影方式。
+
+## 构建与测试
+
+界面使用 React、TypeScript 和 Vite，桌面外壳使用 Tauri 2。独立 Web Worker 运行 [LibRaw WebAssembly](https://github.com/garbarok/libraw-wasm-nothread)。Rust 负责桌面端随片记录的安全写入。
+
+在 `npm ci` 后，按 [Tauri 平台要求](https://v2.tauri.app/start/prerequisites/) 安装 Rust 和系统工具。启动桌面开发模式前，请先关闭已在运行的独立 Vite 服务。
+
+```sh
+npm run tauri -- dev
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm test` | 测试配对、编辑记录、几何变换、显影和调色 |
+| `npm run build` | 类型检查并生成离线 Web 版 |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 在 Web 构建后验证随片记录的写入保护 |
+| `npm run tauri -- build` | 在当前平台构建桌面程序 |
+| `npm run format` | 格式化前端和测试代码 |
+
+[持续集成](.github/workflows/check.yml) 在 Windows 和 macOS 上运行检查。维护者也可以手动触发 [macOS 预览构建](.github/workflows/mac-preview.yml) 生成通用应用归档。此流程未配置签名和公证。
+
+升级解码器前请检查 [Embind 构建适配](build-libraw.ts)。当前固定版本的两个动态绑定在构建时替换为静态函数，以便在桌面内容安全策略下运行。建议在桌面端复测 [公开 RAW 样片与显影基线](docs/FrameCue-v0.1.md)。
+
+## 路线图
+
+- **v0.2 · 选片工作流**　文件夹浏览、胶片条、RAW 与 JPEG 配对、标记和自动保存。
+- **v0.3 · 显影与色彩**　计划先做可编辑曲线和 HSL 分色，再验证 ICC 输出、跨屏预览和原生解码性能。
+- **后续版本**　可选的视觉模型建议、批量处理和自定义预设。基础编辑保持离线可用。
+
+## 致谢与许可
+
+示例和截图中的照片是 Luca Bravo 的 [Boathouse on a mountain lake](https://unsplash.com/photos/zAjdgNXsMeg)，[Wikimedia Commons 标注为 CC0](https://commons.wikimedia.org/wiki/File:Boathouse_on_a_mountain_lake_(Unsplash).jpg)。工作流参考 [Lumen RAW](https://github.com/hety0211/lumen-raw)。
+
+[第三方组件和素材](docs/THIRD_PARTY_NOTICES.txt) 保留各自许可。FrameCue 自身的开源许可证尚待维护者选定。

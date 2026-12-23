@@ -1,0 +1,59 @@
+import type { RawImageData, Metadata, LibRawSettings } from 'libraw-wasm-nothread'
+
+// libraw_wrapper.cpp only copies gamm when its length is exactly six, even
+// though the package's public .d.ts describes just the first two entries.
+export type RawSettings = Omit<LibRawSettings, 'gamm'> & {
+  gamm: [number, number, number, number, number, number]
+}
+export const rawSettings: RawSettings = {
+  useCameraWb: true,
+  userFlip: 0,
+  outputColor: 1,
+  outputBps: 16,
+  userQual: 3,
+  noAutoBright: true,
+  gamm: [1, 1, 0, 0, 0, 0],
+}
+
+// Inset offsets are absolute sensor coordinates. LibRaw already removes the optical margins.
+export function sensorCrop(rgb: RawImageData, m: Metadata) {
+  const c = m.raw_inset_crops?.[0]
+  let left = 0,
+    top = 0,
+    w = rgb.width,
+    h = rgb.height
+  if (
+    c?.cwidth &&
+    c.cheight &&
+    c.cleft >= m.left_margin &&
+    c.ctop >= m.top_margin &&
+    c.cleft - m.left_margin + c.cwidth <= w &&
+    c.ctop - m.top_margin + c.cheight <= h
+  ) {
+    left = c.cleft - m.left_margin
+    top = c.ctop - m.top_margin
+    w = c.cwidth
+    h = c.cheight
+  }
+  const flip = m.flip & 7,
+    width = flip & 4 ? h : w,
+    height = flip & 4 ? w : h
+  const data = new Uint16Array(width * height * 3)
+  for (let y = 0; y < h; y++) {
+    const offset = ((top + y) * rgb.width + left) * 3
+    if (!flip) {
+      data.set(rgb.data.subarray(offset, offset + w * 3), y * w * 3)
+      continue
+    }
+    for (let x = 0; x < w; x++) {
+      const u = flip & 1 ? w - 1 - x : x,
+        v = flip & 2 ? h - 1 - y : y
+      const dst = (flip & 4 ? u * width + v : v * width + u) * 3,
+        src = offset + x * 3
+      data[dst] = rgb.data[src]
+      data[dst + 1] = rgb.data[src + 1]
+      data[dst + 2] = rgb.data[src + 2]
+    }
+  }
+  return { width, height, data }
+}
