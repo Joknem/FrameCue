@@ -12,8 +12,9 @@ type Result = { frame: Frame; info: string[]; full?: Photo['full'] }
 export type Poster = { blob: Blob; flip: number }
 type RawOptions = {
   dimensions?: boolean
-  thumbnail?: boolean
+  thumbnail?: number
   fast?: boolean
+  previewOnly?: boolean
   rendering?: Frame['rendering']
   poster?: (image: Poster) => void
 }
@@ -59,8 +60,8 @@ async function decodeStandard(file: File | null, preview = false): Promise<Resul
     const full = { width, height }
     const ratio = preview ? Math.min(1, 1680 / Math.max(width, height)) : 1
     const canvas = document.createElement('canvas')
-    const w = (canvas.width = Math.round(width * ratio))
-    const h = (canvas.height = Math.round(height * ratio))
+    const w = (canvas.width = Math.max(1, Math.round(width * ratio)))
+    const h = (canvas.height = Math.max(1, Math.round(height * ratio)))
     const ctx = canvas.getContext('2d')!
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, w, h)
@@ -81,23 +82,36 @@ async function decodeStandard(file: File | null, preview = false): Promise<Resul
 // The cache contains only display-sized working frames, never full sensor buffers.
 // Entries are scoped to one folder selection so edited files are not reused after reopening.
 const previews = new Map<Shot, Result>()
+export const clearWorkingFrames = () => previews.clear()
 function remember(shot: Shot, result: Result) {
   previews.delete(shot)
   previews.set(shot, result)
-  if (previews.size > 6) previews.delete(previews.keys().next().value!)
+  let bytes = 0
+  for (const item of previews.values()) bytes += item.frame.data.byteLength
+  while (previews.size > 5 || bytes > 32 * 1024 * 1024) {
+    const first = previews.keys().next().value!
+    bytes -= previews.get(first)!.frame.data.byteLength
+    previews.delete(first)
+  }
 }
 
-function photoFrom(result: Result, name: string, id: string, getFile?: () => Promise<File>): Photo {
+function photoFrom(
+  result: Result,
+  name: string,
+  id: string,
+  getFile: () => Promise<File | null>,
+): Photo {
   const preview = result.full ? result.frame : resize(result.frame, 1680)
   let task: Promise<Frame> | undefined
   let ctrl: AbortController | undefined
   const full = result.full ?? result.frame
   async function decodeFull(signal: AbortSignal) {
-    const file = await getFile!()
+    const file = await getFile()
     signal.throwIfAborted()
-    const { frame } = rawPattern.test(name)
-      ? await runRaw<Result>(file, signal, { rendering: full.rendering })
-      : await decodeStandard(file)
+    const { frame } =
+      file && rawPattern.test(name)
+        ? await runRaw<Result>(file, signal, { rendering: full.rendering })
+        : await decodeStandard(file)
     if (frame.width !== full.width || frame.height !== full.height)
       throw Error('原片尺寸已改变，请重新打开照片')
     return frame
@@ -151,15 +165,16 @@ export async function loadShot(shot: Shot, signal: AbortSignal, poster: (image: 
         signal.throwIfAborted()
         if (!quick.retry && quick.full) {
           remember(shot, quick)
-          return photoFrom(quick, file.name, shot.key, async () => file)
+          return photoFrom(quick, file.name, shot.key, shot.image.file)
         }
       } catch {
         signal.throwIfAborted()
       } // Unsupported half-size files still have the full path.
     }
-    const result = await runRaw<Result>(file, signal, { poster: sendPoster })
+    const result = await runRaw<Result>(file, signal, { poster: sendPoster, previewOnly: true })
     signal.throwIfAborted()
-    return photoFrom(result, file.name, shot.key)
+    remember(shot, result)
+    return photoFrom(result, file.name, shot.key, shot.image.file)
   }
   const result = await decodeStandard(file, true)
   signal.throwIfAborted()
@@ -170,12 +185,13 @@ export async function loadShot(shot: Shot, signal: AbortSignal, poster: (image: 
 export async function load(file: File | null, signal: AbortSignal): Promise<Photo> {
   if (file && !supported(file)) throw Error('请选择受支持的图片')
   if (file && file.size > 200 * 1024 * 1024) throw Error('单个文件请控制在 200 MB 内')
-  const result = await decodeStandard(file)
+  const result = await decodeStandard(file, true)
   signal.throwIfAborted()
   return photoFrom(
     result,
     file?.name ?? sampleName,
     file ? [file.name, file.size, file.lastModified].join(':') : 'sample',
+    async () => file,
   )
 }
 
@@ -201,6 +217,8 @@ export async function exportPhoto(
   const canvas = document.createElement('canvas')
   progress('读取原片')
   const original = await photo.original()
+  // The export owns its frame. Avoid pinning another full-size reference afterwards.
+  photo.cancelOriginal?.()
   const { width, height } = cropRect(original.width, original.height, edit.geo)
   canvas.width = width
   canvas.height = height
@@ -261,15 +279,28 @@ async function saveBlob(blob: Blob, name: string, path: string | null) {
   return true
 }
 
-export async function quickImage(shot: Shot, signal: AbortSignal) {
+export async function quickImage(
+  shot: Shot,
+  signal: AbortSignal,
+  edge: number,
+): Promise<Poster | { image: ImageData }> {
   const source = shot.jpeg ?? shot.image
   if (source.size > 200 * 1024 * 1024) throw Error('文件过大')
   const file = await source.file()
   signal.throwIfAborted()
   if (!rawPattern.test(source.name)) return { blob: file as Blob, flip: 0 }
-  const { bytes, flip } = await runRaw<{ bytes: Uint8Array<ArrayBuffer>; flip: number }>(file, signal, {
-    thumbnail: true,
+  const result = await runRaw<
+    { bytes: Uint8Array<ArrayBuffer>; flip: number } | { image: ImageData; working: Result }
+  >(file, signal, {
+    thumbnail: edge,
+    fast: /\.cr3$/i.test(source.name),
   })
+  signal.throwIfAborted()
+  if ('image' in result) {
+    remember(shot, result.working)
+    return { image: result.image }
+  }
+  const { bytes, flip } = result
   return { blob: new Blob([bytes], { type: 'image/jpeg' }), flip }
 }
 

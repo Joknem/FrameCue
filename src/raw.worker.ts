@@ -30,8 +30,9 @@ self.onmessage = async ({
   data: {
     buffer: ArrayBuffer
     dimensions?: boolean
-    thumbnail?: boolean
+    thumbnail?: number
     fast?: boolean
+    previewOnly?: boolean
     poster?: boolean
     rendering?: Frame['rendering']
   }
@@ -65,19 +66,26 @@ self.onmessage = async ({
       }
       const r8 = /^(Canon )?EOS R8$/i.test(m.camera_model?.trim() ?? '')
       const crop = data.fast && r8 ? halfCrop(m) : undefined
-      if (data.fast && !crop) {
+      if (data.fast && !crop && !data.thumbnail) {
         self.postMessage({ retry: true })
         return
       }
-      if (data.thumbnail) {
-        const thumb = raw.thumbnailData()
-        if (thumb?.format !== 'jpeg') throw Error('缺少 JPEG 预览')
-        const bytes = previewJpeg(new Uint8Array(thumb.data))
-        self.postMessage({ bytes, flip: m.flip }, { transfer: [bytes.buffer] })
-        return
-      }
       let thumb: ThumbnailImageData | undefined
-      if (data.poster || (r8 && !data.rendering)) {
+      if (data.thumbnail) {
+        try {
+          thumb = raw.thumbnailData()
+        } catch {
+          /* An R8 file may contain HEVC instead of JPEG. */
+        }
+        if (thumb?.format === 'jpeg' && thumb.data.length) {
+          const bytes = previewJpeg(new Uint8Array(thumb.data))
+          self.postMessage({ bytes, flip: m.flip }, { transfer: [bytes.buffer] })
+          return
+        }
+        if (!crop) throw Error('缺少 JPEG 预览')
+        // Use the same half-size path as editing when the system cannot display the camera thumbnail.
+      }
+      if (!data.thumbnail && (data.poster || (r8 && !data.rendering))) {
         try {
           thumb = raw.thumbnailData()
           if (data.poster && thumb?.format === 'jpeg') {
@@ -118,10 +126,17 @@ self.onmessage = async ({
           (m.shutter >= 1 ? m.shutter.toFixed(1) + ' s' : '1/' + Math.round(1 / m.shutter) + ' s'),
         m.iso_speed && 'ISO ' + m.iso_speed,
       ].filter(Boolean)
-      if (crop) {
+      if (crop || data.previewOnly) {
+        const factor = crop ? 2 : 1
         const preview = resize({ ...frame, rendering }, 1680)
-        const full = { width: frame.width * 2, height: frame.height * 2, rendering }
-        self.postMessage({ frame: preview, full, info }, { transfer: [preview.data.buffer] })
+        const full = { width: frame.width * factor, height: frame.height * factor, rendering }
+        if (data.thumbnail) {
+          const image = develop(resize(preview, data.thumbnail), empty)
+          self.postMessage(
+            { image, working: { frame: preview, full, info } },
+            { transfer: [preview.data.buffer, image.data.buffer] },
+          )
+        } else self.postMessage({ frame: preview, full, info }, { transfer: [preview.data.buffer] })
       } else
         self.postMessage({ frame: { ...frame, rendering }, info }, { transfer: [frame.data.buffer] })
     } finally {

@@ -3,6 +3,7 @@ import App from './App'
 import './styles.css'
 import './workspace.css'
 import './gallery.css'
+import './studio.css'
 import mark from './assets/mark.svg?inline'
 import { isTauri } from '@tauri-apps/api/core'
 

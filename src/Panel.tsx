@@ -12,12 +12,12 @@ import {
   Eye,
   Sparkles,
   Triangle,
+  WandSparkles,
 } from 'lucide-react'
 import { Slider } from './Slider'
 import ColorPanel, { DetailPanel, type Picker } from './ColorPanel'
 import type { Warnings } from './detail'
 import CurveEditor from './CurveEditor'
-import CueTray, { type Tray } from './CueTray'
 import { autoTone } from './auto'
 import { fields, type Field, ratios, cropRect, type Edit, defaults } from './model'
 import type { Photo } from './engine'
@@ -48,7 +48,8 @@ type Props = {
   paste: () => void
   copied: boolean
   hide: (k: keyof typeof groups | null) => void
-  notify: (s: string) => void
+  assistant: boolean
+  toggleAssistant: () => void
   right: boolean
   flip: () => void
   photo: Photo
@@ -83,11 +84,11 @@ export default function Panel({
   paste,
   copied,
   hide,
-  notify,
+  assistant,
+  toggleAssistant,
   right,
   flip,
 }: Props) {
-  const [tray, setTray] = useState<Tray>('none')
   const [expanded, expand] = useState({ curve: false, hsl: false, detail: false })
   const { geo, tone } = edit
   const box = cropRect(photo.full.width, photo.full.height, geo)
@@ -182,7 +183,7 @@ export default function Panel({
     )
   }
   return (
-    <aside className="inspector" aria-label="编辑面板">
+    <aside hidden={assistant} className="inspector" aria-label="编辑面板">
       <div className="inspector-title">
         <strong>{crop ? '裁剪' : '调整'}</strong>
         <button title="裁剪" aria-label="裁剪" aria-pressed={crop} onClick={toggleCrop}>
@@ -235,7 +236,7 @@ export default function Panel({
             className="auto"
             onClick={() => onEdit({ ...edit, tone: autoTone(photo.thumb, edit) })}
           >
-            <Sparkles />
+            <WandSparkles />
             自动优化
           </button>
           {adjustment('light', '光线')}
@@ -323,28 +324,13 @@ export default function Panel({
           <button className="primary" onClick={toggleCrop}>
             完成裁剪
           </button>
-        ) : tray === 'none' ? (
-          <button className="assistant-toggle" onClick={() => setTray('versions')}>
+        ) : (
+          <button className="assistant-toggle" title="片语助手 (A)" onClick={toggleAssistant}>
             <Sparkles />
-            片语助手
+            片语助手<span>AI</span>
+            <kbd>A</kbd>
             <ChevronDown />
           </button>
-        ) : (
-          <div>
-            <button className="shut" onClick={() => setTray('none')}>
-              收起
-            </button>
-            <CueTray
-              key={photo.id}
-              tray={tray}
-              change={setTray}
-              photo={photo}
-              edit={edit}
-              setTone={(t) => onEdit({ ...edit, tone: t })}
-              notify={notify}
-              disabled={false}
-            />
-          </div>
         )}
       </div>
     </aside>

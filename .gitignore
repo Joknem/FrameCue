@@ -58,6 +58,7 @@ private/
 *.[mM][oO][vV]
 !src/assets/lago-di-braies.jpg
 !docs/FrameCue.jpg
+!docs/FrameCue-assistant.jpg
 !docs/FrameCue-light.jpg
 !docs/FrameCue-color.jpg
 !docs/FrameCue-portrait.jpg

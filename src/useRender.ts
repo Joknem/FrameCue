@@ -13,8 +13,10 @@ function renderer(source: Frame) {
   let worker: Worker | undefined,
     queued: Task | undefined,
     busy = false,
+    idle: number | undefined,
     failed = false
   function draw(task: Task) {
+    clearTimeout(idle)
     if (busy) {
       queued = task
       return
@@ -34,7 +36,11 @@ function renderer(source: Frame) {
           const latest = queued
           queued = undefined
           draw(latest)
-        }
+        } else
+          idle = window.setTimeout(() => {
+            worker?.terminate()
+            worker = undefined
+          }, 15000)
       }
       worker.onerror = () => {
         worker?.terminate()
@@ -46,6 +52,7 @@ function renderer(source: Frame) {
       }
       worker.postMessage({ frame, edit: task.edit })
     } catch {
+      worker?.terminate()
       failed = true
       busy = false
       task.show(develop(source, task.edit))
@@ -54,6 +61,7 @@ function renderer(source: Frame) {
   return {
     draw,
     stop: () => {
+      clearTimeout(idle)
       queued = undefined
       worker?.terminate()
     },
@@ -95,7 +103,11 @@ export function useRender(
     state.drag = dragging
     const el = after.current!
     el.setAttribute('aria-busy', 'true')
-    if (id === 1) paint(el, develop(photo.thumb, edit))
+    if (id === 1) {
+      paint(el, develop(photo.thumb, edit))
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        el.animate([{ opacity: 0.84 }, { opacity: 1 }], { duration: 145, easing: 'ease-out' })
+    }
     function draw(image: ImageData, sharp: boolean) {
       if (job.current !== state || id < state.painted || id <= state.sharp) return
       if (id !== state.id && (sharp || !state.drag)) return
@@ -116,7 +128,7 @@ export function useRender(
       render()
       return
     }
-    const timer = setTimeout(render, 45)
+    const timer = setTimeout(render, 22)
     return () => clearTimeout(timer)
   }, [photo, small, edit, light, rgb, warnings, dragging, after, hist])
 }

@@ -34,11 +34,12 @@ import {
   type ExportOptions,
 } from './io'
 import { parseRecipe } from './recipe'
-import Canvas from './Canvas'
+import Canvas, { QuickPreview } from './Canvas'
+import CueTray, { type Draft } from './CueTray'
 import Panel, { groups } from './Panel'
 import Gallery from './Gallery'
-import { identify, isWarm } from './io'
-import { preload } from './previews'
+import { identify, isWarm, clearWorkingFrames } from './io'
+import { preload, clearPreviews } from './previews'
 import { demoTone } from './variants'
 
 import type { Picker } from './ColorPanel'
@@ -216,7 +217,19 @@ export default function App() {
   const [rgb, setRgb] = useState(true)
   const [warnings, setWarnings] = useState({ shadows: false, highlights: false })
   const [picker, setPicker] = useState<Picker>(null)
+  const [assistant, setAssistant] = useState(false)
+  const [draft, setDraft] = useState<Draft | null>(null)
   const edit = state.now
+  const trial = assistant && draft?.photo === photo && draft.base === edit ? draft : null
+  function toggleAssistant() {
+    setHideGroup(null)
+    setInfo(false)
+    setPicker(null)
+    setCrop(false)
+    setFocus(false)
+    setCompare(false)
+    setAssistant((value) => !value)
+  }
   const shot = shots[at]
   const locked = browse || !!busy || failed || !!jpg
   const notify = useCallback((message: string) => {
@@ -225,6 +238,8 @@ export default function App() {
     timeout.current = window.setTimeout(() => setNotice(''), 3300)
   }, [])
   const begin = useCallback(() => {
+    setAssistant(false)
+    setDraft(null)
     request.current?.abort()
     const ctrl = new AbortController()
     request.current = ctrl
@@ -245,7 +260,11 @@ export default function App() {
       const current = collection.shots[index]
       setPoster(undefined)
       setLibrary(collection)
-      if (!current) setAlbum(collection)
+      if (!current) {
+        clearWorkingFrames()
+        clearPreviews()
+        setAlbum(collection)
+      }
       setAt(index)
       setJpg(null)
       setCompare(false)
@@ -295,21 +314,7 @@ export default function App() {
   useEffect(() => {
     if (directory.current) directory.current.setAttribute('webkitdirectory', '')
   }, [])
-  useEffect(() => {
-    if (
-      browse ||
-      !photo?.cancelOriginal ||
-      !(photo.preview.data instanceof Uint16Array) ||
-      photo.id !== shot?.key ||
-      failed
-    )
-      return
-    const timer = setTimeout(() => void photo.original().catch(() => {}), 900)
-    return () => {
-      clearTimeout(timer)
-      photo.cancelOriginal?.()
-    }
-  }, [photo, shot, failed, browse])
+  useEffect(() => () => photo?.cancelOriginal?.(), [photo, shot, browse])
   useEffect(() => {
     if (shot && !browse) return preload(shots, at)
   }, [shots, at, browse, shot])
@@ -321,11 +326,13 @@ export default function App() {
       if (!assets) return
       signal.throwIfAborted()
       await waitForWrites()
-      const items = await organize(assets, signal)
+      const items = await organize(assets, signal, assets.length > 100)
       if (!items.length) throw Error('没有找到可打开的照片')
       const entries = await readRecords(items, signal)
       signal.throwIfAborted()
       const next = { shots: items, records: entries }
+      clearPreviews()
+      clearWorkingFrames()
       nextAlbum()
       setAlbum(next)
       setFocus(false)
@@ -335,6 +342,7 @@ export default function App() {
       setFilm(true)
       setFailed(false)
       if (items.length > 1 || !files || files[0]?.webkitRelativePath) {
+        setPhoto(null)
         setLibrary({ shots: [], records: entries })
         setAt(0)
         setBrowse(true)
@@ -448,11 +456,16 @@ export default function App() {
       notify(e instanceof Error ? e.message : '无法读取编辑记录')
     }
   }
-  const box = photo
-    ? cropRect((jpg ?? photo).full.width, (jpg ?? photo).full.height, jpg ? empty.geo : edit.geo)
+  const displayed = jpg ?? photo
+  const box = displayed
+    ? cropRect(displayed.full.width, displayed.full.height, jpg ? empty.geo : edit.geo)
     : null
   const portrait = !!box && box.width <= box.height
-  const viewing = hideGroup ? { ...edit, tone: { ...edit.tone, ...groups[hideGroup] } } : edit
+  const viewing = trial
+    ? trial.next
+    : hideGroup
+      ? { ...edit, tone: { ...edit.tone, ...groups[hideGroup] } }
+      : edit
   function paste() {
     if (clipboard && !locked) {
       onEdit({ ...clipboard, geo: edit.geo })
@@ -487,6 +500,10 @@ export default function App() {
       if (browse || e.target instanceof HTMLSelectElement) return
       if (state.start && (k === 'arrowleft' || k === 'arrowright' || k === 'escape')) return
       if (k === 'escape') {
+        if (assistant && !info && !focus) {
+          setAssistant(false)
+          return
+        }
         if (picker) {
           setPicker(null)
           return
@@ -523,7 +540,7 @@ export default function App() {
         setFilm((v) => !v)
         return
       }
-      if (!photo || busy) return
+      if (!displayed || busy) return
       if (
         !cmd &&
         !e.repeat &&
@@ -539,6 +556,21 @@ export default function App() {
       }
       if (!cmd && k === 'j' && !e.repeat) void toggleCamera()
       if (locked) return
+      if (!cmd && k === 'a' && !e.repeat && !state.start) {
+        toggleAssistant()
+        return
+      }
+      if (assistant && !cmd && k === 'y') {
+        notify('在片语助手中按住「对比」查看调整前')
+        return
+      }
+      if (assistant && cmd) {
+        if (['e', 's', 'v', 'z'].includes(k)) {
+          e.preventDefault()
+          notify('请先应用方案或退出片语助手')
+        }
+        return
+      }
       if (cmd && k === 'c') {
         e.preventDefault()
         copy()
@@ -760,7 +792,7 @@ export default function App() {
                   </button>
                 )}
                 <button
-                  disabled={locked}
+                  disabled={locked || assistant}
                   onClick={() => {
                     onEdit(empty)
                     setInfo(false)
@@ -768,12 +800,12 @@ export default function App() {
                 >
                   还原全部调整
                 </button>
-                <button disabled={locked} onClick={saveEdit}>
+                <button disabled={locked || assistant} onClick={saveEdit}>
                   <FileDown />
                   保存编辑记录
                 </button>
                 <button
-                  disabled={locked}
+                  disabled={locked || assistant}
                   onClick={() => {
                     setInfo(false)
                     recipe.current?.click()
@@ -797,7 +829,7 @@ export default function App() {
             <button
               title="撤销 (⌘/Ctrl Z)"
               aria-label="撤销"
-              disabled={locked || !state.past.length}
+              disabled={locked || assistant || !state.past.length}
               onClick={() => dispatch({ kind: 'undo' })}
             >
               <Undo2 />
@@ -805,7 +837,7 @@ export default function App() {
             <button
               title="重做 (⌘/Ctrl ⇧ Z)"
               aria-label="重做"
-              disabled={locked || !state.future.length}
+              disabled={locked || assistant || !state.future.length}
               onClick={() => dispatch({ kind: 'redo' })}
             >
               <Redo2 />
@@ -815,7 +847,7 @@ export default function App() {
             <button
               aria-label="对比"
               title="调整前后对比 (Y)"
-              disabled={locked}
+              disabled={locked || assistant}
               aria-pressed={compare}
               onClick={() => setCompare(!compare)}
             >
@@ -840,7 +872,7 @@ export default function App() {
           </div>
           <button
             className="primary"
-            disabled={!photo || locked}
+            disabled={!photo || locked || assistant}
             onClick={() => setExporting(true)}
             title="导出 (⌘/Ctrl E)"
             aria-label="导出"
@@ -851,7 +883,22 @@ export default function App() {
         </div>
         {controls}
       </header>
-      {!browse && photo && (
+      {!browse && !displayed && shot && busy && (
+        <div className="workspace" data-side={right ? 'right' : 'left'} aria-busy="true">
+          <section className="studio">
+            <div className="stage">
+              <QuickPreview key={shot.key} shot={shot} poster={poster} />
+            </div>
+            <div className="photo-tools" aria-hidden />
+            {film && <div className="dock" aria-hidden />}
+          </section>
+          <div className="side glass opening" aria-hidden>
+            <Aperture />
+            正在准备调整工具
+          </div>
+        </div>
+      )}
+      {!browse && displayed && (
         <div
           className="workspace"
           style={{ '--ratio': box ? box.width / box.height : 1 } as React.CSSProperties}
@@ -863,12 +910,21 @@ export default function App() {
             rgb={rgb}
             warnings={warnings}
             pick={!locked && !focus ? picker : null}
-            photo={jpg ?? photo}
+            photo={displayed}
             poster={poster}
-            roll={{ shots, records, index: at, go, mark, rate, locked, changed: !equal(edit, empty) }}
+            roll={{
+              shots,
+              records,
+              index: at,
+              go,
+              mark,
+              rate,
+              locked: locked || assistant,
+              changed: !equal(edit, empty),
+            }}
             camera={!!jpg}
             toggleCamera={() => void toggleCamera()}
-            loading={!!busy || failed}
+            loading={!!busy || (failed && !jpg)}
             edit={jpg ? empty : viewing}
             light={light}
             hist={hist}
@@ -878,10 +934,26 @@ export default function App() {
             focus={focus}
             flipFocus={toggleFocus}
             setTone={setTone}
-            dragging={!!state.start}
+            dragging={!!state.start || !!trial?.dragging}
           />
           <div className="side glass" hidden={focus} inert={locked}>
+            {assistant && !locked && photo && (
+              <CueTray
+                key={photo.id}
+                photo={photo}
+                edit={edit}
+                preview={setDraft}
+                close={() => setAssistant(false)}
+                apply={(next) => {
+                  onEdit(next)
+                  setAssistant(false)
+                  notify('已应用方案，可撤销')
+                }}
+              />
+            )}
             <Panel
+              assistant={assistant}
+              toggleAssistant={toggleAssistant}
               rgb={rgb}
               toggleRgb={() => setRgb((v) => !v)}
               crop={crop}
@@ -892,7 +964,6 @@ export default function App() {
               copy={copy}
               paste={paste}
               copied={!!clipboard}
-              notify={notify}
               hide={setHideGroup}
               right={right}
               flip={() => setRight((v) => !v)}
@@ -900,7 +971,7 @@ export default function App() {
               setWarnings={setWarnings}
               picking={!!picker}
               setPicker={setPicker}
-              photo={jpg ?? photo}
+              photo={displayed}
               edit={jpg ? empty : edit}
               hist={hist}
               onEdit={onEdit}

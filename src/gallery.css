@@ -429,3 +429,7 @@
     padding: 0 3px;
   }
 }
+.contact,
+.frames {
+  overflow-anchor: none;
+}

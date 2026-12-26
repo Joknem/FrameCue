@@ -18,6 +18,7 @@ export type Shot = {
   jpeg?: Asset
   companion?: Asset
   captured?: string
+  datePending?: boolean
 }
 export type Pick = { stars: number; flag: 'yes' | 'no' | '' }
 export const noPick: Pick = { stars: 0, flag: '' }
@@ -64,7 +65,18 @@ export async function pooled<T, R>(list: T[], task: (v: T) => Promise<R>, parall
   return out
 }
 
-export async function organize(assets: Asset[], signal?: AbortSignal) {
+export async function readCaptureDates(shots: Shot[], signal: AbortSignal) {
+  await pooled(
+    shots.filter((s) => s.datePending),
+    async (s) => {
+      signal.throwIfAborted()
+      s.captured = await capture(s.image)
+      s.datePending = false
+    },
+  )
+}
+export async function organize(assets: Asset[], signal?: AbortSignal, deferDates = false) {
+  const pending = new Set<Asset>()
   const items = assets.filter((a) => photoPattern.test(a.name))
   const groups = new Map<string, Asset[]>()
   const companions = new Map(
@@ -83,6 +95,10 @@ export async function organize(assets: Asset[], signal?: AbortSignal) {
     signal?.throwIfAborted()
     const raws = group.filter((a) => rawPattern.test(a.name))
     const jpgs = group.filter((a) => jpegPattern.test(a.name))
+    if (deferDates && (raws.length !== 1 || jpgs.length !== 1)) {
+      for (const a of group) pending.add(a)
+      return
+    }
     await Promise.all(
       group.map(async (file) => {
         const date = await capture(file)
@@ -111,6 +127,7 @@ export async function organize(assets: Asset[], signal?: AbortSignal) {
         key: key + '#' + duplicate,
         jpeg: paired.get(image),
         captured: dates.get(image),
+        datePending: pending.has(image),
         companion: companions.get(image.relative + '.framecue.json'),
       } satisfies Shot
     })

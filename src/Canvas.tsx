@@ -17,10 +17,10 @@ import { useRender } from './useRender'
 import ZoomLayer from './ZoomLayer'
 import Filmstrip, { Rating, type Roll } from './Filmstrip'
 import { type Poster } from './io'
-import { type Shot } from './library'
+import { rawPattern, type Shot } from './library'
 import { thumbs, large } from './previews'
 
-function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
+export function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
   const [fallback, setFallback] = useState(() => large.get(shot) ?? thumbs.get(shot))
   const [embedded, setEmbedded] = useState<string>()
   const url = embedded ?? fallback
@@ -31,6 +31,7 @@ function QuickPreview({ shot, poster }: { shot: Shot; poster?: Poster }) {
       return () => URL.revokeObjectURL(src)
     }
     setEmbedded(undefined)
+    if (!shot.jpeg && rawPattern.test(shot.image.name)) return
     let active = true
     const timer = setTimeout(
       () =>
@@ -135,16 +136,18 @@ export default function Canvas({
   const x = limit(pan.x, -mx, mx),
     y = limit(pan.y, -my, my)
   const pct = Math.round(100 * fit * zoom * window.devicePixelRatio)
-  const [hiRes, setHiRes] = useState<{ photo: Photo; frame: Frame }>()
+  // React keeps the previous state tree alive. Don't put a full sensor buffer in it.
+  const original = useRef<Frame | undefined>(undefined)
+  const [hiRes, setHiRes] = useState<Photo>()
   const [fullError, setFullError] = useState(false)
   useLayoutEffect(() => {
     setZoom(1)
     setPan({ x: 0, y: 0 })
     setHiRes(undefined)
   }, [current?.key])
-  const interaction = useMemo(() => resize(photo.preview, 720), [photo.preview])
+  const interaction = useMemo(() => resize(photo.preview, 560), [photo.preview])
   const src = dragging ? interaction : photo.preview
-  const full = zoom > 1 && !dragging && !loading && hiRes?.photo === photo ? hiRes.frame : null
+  const full = zoom > 1 && !dragging && !loading && hiRes === photo ? original.current : null
   const view = useMemo(() => {
     const scaleX = bounds.width / Math.max(1, width),
       scaleY = bounds.height / Math.max(1, height)
@@ -189,13 +192,21 @@ export default function Canvas({
   useEffect(() => {
     setHiRes(undefined)
     setFullError(false)
-    if (zoom <= 1 || dragging || loading) return
+    if (zoom <= 1 || loading) {
+      original.current = undefined
+      photo.cancelOriginal?.()
+      return
+    }
+    if (dragging) return
     let stopped = false
     const timer = setTimeout(() => {
       void photo
         .original()
         .then((frame) => {
-          if (!stopped) setHiRes({ photo, frame })
+          if (!stopped) {
+            original.current = frame
+            setHiRes(photo)
+          }
         })
         .catch(() => {
           if (!stopped) setFullError(true)
@@ -251,7 +262,7 @@ export default function Canvas({
         loading ||
         document.querySelector('dialog[open]') ||
         (e.target instanceof HTMLElement &&
-          e.target.matches('input, select, summary, button:focus-visible'))
+          e.target.matches('input, textarea, select, summary, button:focus-visible'))
       )
         return
       e.preventDefault()

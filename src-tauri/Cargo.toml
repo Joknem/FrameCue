@@ -1,6 +1,6 @@
 [package]
 name = "framecue"
-version = "0.3.0-beta.1"
+version = "0.4.0-beta.1"
 edition = "2021"
 publish = false
 
@@ -13,3 +13,11 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tempfile = "3"
 serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync", "macros"] }
+
+[profile.release.package.framecue]
+strip = "symbols"
+opt-level = "s"
+codegen-units = 1

@@ -1,3 +1,4 @@
+import { usePhotoWindow } from './usePhotoWindow'
 import type { Finish } from './color'
 import type { Curves } from './curves'
 import { memo, useEffect, useRef, useState } from 'react'
@@ -94,6 +95,7 @@ export const Preview = memo(function Preview({ shot, big = false }: { shot: Shot
               e.currentTarget.naturalHeight > e.currentTarget.naturalWidth,
             )
           }
+          decoding="async"
           draggable={false}
           alt=""
           onError={() => {
@@ -160,10 +162,7 @@ export type Roll = {
 const Reel = memo(
   function Reel({ shots, records, index, go, mark, changed }: Roll) {
     const tray = useRef<HTMLDivElement>(null)
-    useEffect(() => {
-      const frame = tray.current?.children[index]
-      frame?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }, [index, shots])
+    const range = usePhotoWindow(tray, shots.length, index, true)
     return (
       <div
         ref={tray}
@@ -174,7 +173,9 @@ const Reel = memo(
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
         }}
       >
-        {shots.map((shot, i) => {
+        {range.before > 0 && <div aria-hidden style={{ width: range.before, flex: 'none' }} />}
+        {shots.slice(range.first, range.last).map((shot, j) => {
+          const i = range.first + j
           const entry = records.get(shot.key)
           const m = i === index ? mark : (entry?.mark ?? noPick)
           const edited = i === index ? changed : !!entry?.edit && !equal(entry.edit, empty)
@@ -205,6 +206,7 @@ const Reel = memo(
             </button>
           )
         })}
+        {range.after > 0 && <div aria-hidden style={{ width: range.after, flex: 'none' }} />}
       </div>
     )
   },

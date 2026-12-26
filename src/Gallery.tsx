@@ -1,3 +1,4 @@
+import { usePhotoWindow } from './usePhotoWindow'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -21,7 +22,7 @@ import {
   CircleX,
 } from 'lucide-react'
 import { Preview, Rating } from './Filmstrip'
-import { type Shot, type Pick, noPick } from './library'
+import { type Shot, type Pick, noPick, readCaptureDates } from './library'
 import { empty, equal, limit } from './model'
 import type { Records } from './records'
 import { preload } from './previews'
@@ -46,7 +47,7 @@ const modes = [
   ['two', '并排对比', Columns2],
 ] as const
 const filters = [
-  ['全部', null],
+  ['全部', Grid2X2],
   ['精选', Flag],
   ['已编辑', SlidersHorizontal],
   ['未评级', Star],
@@ -59,6 +60,7 @@ function Loupe({ shot }: { shot: Shot }) {
     <div
       className={'loupe' + (zoom ? ' enlarged' : '')}
       onMouseMove={(e) => {
+        if (!zoom) return
         const r = e.currentTarget.getBoundingClientRect()
         setCenter(
           ((e.clientX - r.left) / r.width) * 100 + '% ' + ((e.clientY - r.top) / r.height) * 100 + '%',
@@ -87,14 +89,29 @@ export default function Gallery({
   const [mode, setMode] = useState<View>('grid')
   const [filter, setFilter] = useState(0),
     [kind, setKind] = useState('全部格式'),
-    [sort, setSort] = useState('拍摄时间')
+    [sort, setSort] = useState(() => (shots.some((s) => s.datePending) ? '文件名' : '拍摄时间'))
+  const [sorting, setSorting] = useState(false)
+  useEffect(() => {
+    if (!sorting) return
+    const ctrl = new AbortController()
+    readCaptureDates(shots, ctrl.signal)
+      .then(() => {
+        if (!ctrl.signal.aborted) {
+          setSorting(false)
+          setSort('拍摄时间')
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setSorting(false)
+      })
+    return () => ctrl.abort()
+  }, [shots, sorting])
   const [query, setQuery] = useState(''),
     [search, setSearch] = useState(false)
   const [scale, setScale] = useState(5)
   const [selected, select] = useState<Shot[]>([shots[0]])
   const [pinned, pin] = useState<Shot>()
   const viewport = useRef<HTMLDivElement>(null),
-    scroll = useRef(0),
     anchor = useRef(shots[0])
   const mark = (s: Shot) => records.get(s.key)?.mark ?? noPick
   const changed = (s: Shot) => !equal(records.get(s.key)?.edit ?? empty, empty)
@@ -124,10 +141,10 @@ export default function Gallery({
     return result
   }, [shots, query, filter, sort, kind, revision, visible])
   const visibleSet = useMemo(() => new Set(list), [list])
-  const chosen = selected.filter((s) => visibleSet.has(s))
+  const chosen = useMemo(() => selected.filter((s) => visibleSet.has(s)), [selected, visibleSet])
   const active = chosen.at(-1) ?? list[0]
-  const index = list.indexOf(active)
-  const set = new Set(chosen.length ? chosen : active ? [active] : [])
+  const index = useMemo(() => list.indexOf(active), [list, active])
+  const set = useMemo(() => new Set(chosen.length ? chosen : active ? [active] : []), [chosen, active])
   const pair = pinned && visibleSet.has(pinned) && pinned !== active ? pinned : list[index === 0 ? 1 : 0]
   const view = mode === 'two' && list.length < 2 ? 'one' : mode
   const grid = view === 'grid'
@@ -164,14 +181,7 @@ export default function Gallery({
       setMode('grid')
     }
   }, [visible, current])
-  useLayoutEffect(() => {
-    if (!visible || !grid || !viewport.current) return
-    viewport.current.scrollTop = scroll.current
-  }, [visible, grid])
-  useLayoutEffect(() => {
-    if (!visible || !grid) return
-    viewport.current?.querySelector('.active-shot')?.scrollIntoView({ block: 'nearest' })
-  }, [active, grid, visible, scale])
+  const range = usePhotoWindow(viewport, visible && grid ? list.length : 0, index, false, scale)
   useEffect(() => {
     if (visible && !grid && active) return preload(list, index)
   }, [visible, list, index, grid])
@@ -293,7 +303,7 @@ export default function Gallery({
             </button>
           </div>
         ) : (
-          <div className="switch filters">
+          <div className="switch filters" style={{ '--index': filter } as React.CSSProperties}>
             {filters.map(([label, Icon], i) => (
               <button key={label} aria-pressed={filter === i} onClick={() => setFilter(i)}>
                 {Icon && <Icon />}
@@ -322,13 +332,15 @@ export default function Gallery({
           </label>
           <label>
             <ArrowDownWideNarrow size={17} />
-            {sort}
+            {sorting ? '读取拍摄时间…' : sort}
             <ChevronDown size={13} />
             <select
               aria-label="排序"
-              value={sort}
+              value={sorting ? '拍摄时间' : sort}
               onChange={(e) => {
-                setSort(e.target.value)
+                const lazy = e.target.value === '拍摄时间' && shots.some((s) => s.datePending)
+                setSorting(lazy)
+                if (!lazy) setSort(e.target.value)
                 e.target.blur()
               }}
             >
@@ -354,13 +366,12 @@ export default function Gallery({
           </button>
         </div>
       ) : grid ? (
-        <div
-          className="contact"
-          ref={viewport}
-          onScroll={(e) => (scroll.current = e.currentTarget.scrollTop)}
-          style={{ '--cols': scale } as React.CSSProperties}
-        >
-          {list.map((s, i) => {
+        <div className="contact" ref={viewport} style={{ '--cols': scale } as React.CSSProperties}>
+          {range.before > 0 && (
+            <div aria-hidden style={{ height: range.before, gridColumn: '1 / -1' }} />
+          )}
+          {list.slice(range.first, range.last).map((s, j) => {
+            const i = range.first + j
             const m = mark(s)
             return (
               <article
@@ -433,6 +444,7 @@ export default function Gallery({
               </article>
             )
           })}
+          {range.after > 0 && <div aria-hidden style={{ height: range.after, gridColumn: '1 / -1' }} />}
         </div>
       ) : (
         <div
@@ -467,7 +479,10 @@ export default function Gallery({
           <i className="divider" />
           {grid ? '已选 ' + set.size + ' 张' : index + 1 + ' / ' + list.length}
         </div>
-        <div className="switch">
+        <div
+          className="switch"
+          style={{ '--index': modes.findIndex(([id]) => view === id) } as React.CSSProperties}
+        >
           {modes.map(([id, label, Icon]) => (
             <button
               key={id}
