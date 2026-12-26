@@ -189,6 +189,7 @@ export default function Canvas({
     observer.observe(stage.current!)
     return () => observer.disconnect()
   }, [])
+  useEffect(() => () => photo.cancelOriginal?.(), [photo])
   useEffect(() => {
     setHiRes(undefined)
     setFullError(false)

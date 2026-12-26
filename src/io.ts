@@ -1,3 +1,4 @@
+import { sharedOriginal } from './original'
 import { isTauri } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { writeFile } from '@tauri-apps/plugin-fs'
@@ -102,8 +103,6 @@ function photoFrom(
   getFile: () => Promise<File | null>,
 ): Photo {
   const preview = result.full ? result.frame : resize(result.frame, 1680)
-  let task: Promise<Frame> | undefined
-  let ctrl: AbortController | undefined
   const full = result.full ?? result.frame
   async function decodeFull(signal: AbortSignal) {
     const file = await getFile()
@@ -124,24 +123,7 @@ function photoFrom(
     type: name.split('.').at(-1)!.toUpperCase().replace(/^JPG$/, 'JPEG'),
     info: result.info,
     thumb: resize(preview, 224),
-    original() {
-      if (!result.full) return Promise.resolve(result.frame)
-      if (!task) {
-        const request = (ctrl = new AbortController())
-        task = decodeFull(request.signal).catch((err) => {
-          if (ctrl === request) task = undefined
-          throw err
-        })
-      }
-      return task
-    },
-    cancelOriginal: result.full
-      ? () => {
-          ctrl?.abort()
-          ctrl = undefined
-          task = undefined
-        }
-      : undefined,
+    ...(result.full ? sharedOriginal(decodeFull) : { original: () => Promise.resolve(result.frame) }),
   }
 }
 
@@ -216,21 +198,23 @@ export async function exportPhoto(
   }
   const canvas = document.createElement('canvas')
   progress('读取原片')
-  const original = await photo.original()
-  // The export owns its frame. Avoid pinning another full-size reference afterwards.
-  photo.cancelOriginal?.()
-  const { width, height } = cropRect(original.width, original.height, edit.geo)
-  canvas.width = width
-  canvas.height = height
-  const output = canvas.getContext('2d')
-  if (!output) throw Error('无法创建画布，请检查可用内存')
-  const rows = Math.max(1, Math.floor(1500000 / width))
-  for (let y = 0; y < height; y += rows) {
-    progress('显影 ' + Math.floor((y / height) * 100) + '%')
-    // Yield to input and progress updates, even when the window is not foregrounded.
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    const strip = develop(original, edit, { x: 0, y, width, height: Math.min(rows, height - y) })
-    output.putImageData(strip, 0, y)
+  try {
+    const original = await photo.original('export')
+    const { width, height } = cropRect(original.width, original.height, edit.geo)
+    canvas.width = width
+    canvas.height = height
+    const output = canvas.getContext('2d')
+    if (!output) throw Error('无法创建画布，请检查可用内存')
+    const rows = Math.max(1, Math.floor(1500000 / width))
+    for (let y = 0; y < height; y += rows) {
+      progress('显影 ' + Math.floor((y / height) * 100) + '%')
+      // Yield to input and progress updates, even when the window is not foregrounded.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const strip = develop(original, edit, { x: 0, y, width, height: Math.min(rows, height - y) })
+      output.putImageData(strip, 0, y)
+    }
+  } finally {
+    photo.cancelOriginal?.('export')
   }
   progress('正在编码')
   let final = canvas

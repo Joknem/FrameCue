@@ -1,3 +1,4 @@
+import type { Reader } from './original.ts'
 import { colorTransform } from './color.ts'
 import { details, padding } from './detail.ts'
 import { curveTable, lookup } from './curves.ts'
@@ -10,8 +11,8 @@ export interface Frame {
 }
 export interface Photo {
   full: Omit<Frame, 'data'>
-  original: () => Promise<Frame>
-  cancelOriginal?: () => void
+  original: (reader?: Reader) => Promise<Frame>
+  cancelOriginal?: (reader?: Reader) => void
   preview: Frame
   thumb: Frame
   name: string

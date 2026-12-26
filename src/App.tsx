@@ -314,7 +314,6 @@ export default function App() {
   useEffect(() => {
     if (directory.current) directory.current.setAttribute('webkitdirectory', '')
   }, [])
-  useEffect(() => () => photo?.cancelOriginal?.(), [photo, shot, browse])
   useEffect(() => {
     if (shot && !browse) return preload(shots, at)
   }, [shots, at, browse, shot])

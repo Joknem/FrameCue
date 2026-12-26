@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>v0.4.0-beta.1</strong> · Windows x64 已实测 · macOS 待实机验证 · Web 版可离线使用
+  <strong>v0.4.0-beta.2</strong> · Windows x64 已实测 · macOS 待实机验证 · Web 版可离线使用
 </p>
 
 <p align="center">
@@ -138,7 +138,7 @@ npm run dev
 
 ## 格式与显影
 
-| 项目 | v0.4.0-beta.1 |
+| 项目 | v0.4.0-beta.2 |
 | --- | --- |
 | RAW | 重点验证 Canon EOS R8 的 CR3 RAW 和 C-RAW。也可尝试 CR2、DNG、ARW、NEF、RAF、ORF、RW2，具体取决于机型和压缩方式。 |
 | 普通照片 | JPEG、PNG、WebP。透明区域铺白。 |
