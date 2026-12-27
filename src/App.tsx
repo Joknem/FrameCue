@@ -22,7 +22,7 @@ import {
   FileDown,
   FileUp,
 } from 'lucide-react'
-import { empty, initial, transition, equal, cropRect, type Edit, type Tone } from './model'
+import { empty, initial, transition, equal, cropRect, type Edit } from './model'
 import type { Photo } from './engine'
 import {
   accepted,
@@ -35,7 +35,9 @@ import {
 } from './io'
 import { parseRecipe } from './recipe'
 import Canvas, { QuickPreview } from './Canvas'
-import CueTray, { type Draft } from './CueTray'
+import type { Draft } from './CueTray'
+import Studio, { type Mode } from './Studio'
+import { hydrate } from './styleStore'
 import Panel, { groups } from './Panel'
 import Gallery from './Gallery'
 import { identify, isWarm, clearWorkingFrames } from './io'
@@ -217,18 +219,24 @@ export default function App() {
   const [rgb, setRgb] = useState(true)
   const [warnings, setWarnings] = useState({ shadows: false, highlights: false })
   const [picker, setPicker] = useState<Picker>(null)
-  const [assistant, setAssistant] = useState(false)
+  const [mode, setMode] = useState<Mode | null>(null)
+  const [dock, setDock] = useState<HTMLDivElement | null>(null)
+  const [seed, setSeed] = useState<string>()
+  const assistant = mode !== null
   const [draft, setDraft] = useState<Draft | null>(null)
   const edit = state.now
   const trial = assistant && draft?.photo === photo && draft.base === edit ? draft : null
-  function toggleAssistant() {
+  const toggleAssistant = () => openStudio(mode === 'cue' ? null : 'cue')
+  function openStudio(next: Mode | null, id?: string) {
     setHideGroup(null)
     setInfo(false)
     setPicker(null)
     setCrop(false)
     setFocus(false)
     setCompare(false)
-    setAssistant((value) => !value)
+    setDraft(null)
+    setSeed(id)
+    setMode(next)
   }
   const shot = shots[at]
   const locked = browse || !!busy || failed || !!jpg
@@ -238,7 +246,7 @@ export default function App() {
     timeout.current = window.setTimeout(() => setNotice(''), 3300)
   }, [])
   const begin = useCallback(() => {
-    setAssistant(false)
+    setMode(null)
     setDraft(null)
     request.current?.abort()
     const ctrl = new AbortController()
@@ -283,6 +291,9 @@ export default function App() {
         signal.throwIfAborted()
         if (current) loaded.id = current.key
         const base = entry ? restore(entry, loaded) : { ...empty, tone: demoTone }
+        const ready = await hydrate(base.lut)
+        signal.throwIfAborted()
+        if (!ready) notify('本机缺少这张照片的 LUT，请到风格库重新导入')
         setPoster(undefined)
         setPhoto(loaded)
         setMark(entry?.mark ?? noPick)
@@ -419,7 +430,6 @@ export default function App() {
   function onEdit(next: Edit, preview = false) {
     if (!locked) dispatch({ kind: preview ? 'preview' : 'set', edit: next })
   }
-  const setTone = (tone: Tone) => onEdit({ ...edit, tone })
   async function saveEdit() {
     if (!photo || locked) return
     setInfo(false)
@@ -440,6 +450,7 @@ export default function App() {
       const meta = JSON.parse(text)
       if (shot && meta.bytes !== undefined && meta.bytes !== shot.image.size)
         throw Error('原片大小不匹配')
+      const ready = await hydrate(next.lut)
       if (id !== request.current) return
       onEdit(next)
       if (
@@ -450,7 +461,7 @@ export default function App() {
         ['', 'yes', 'no'].includes(meta.mark.flag)
       )
         rate({ stars: meta.mark.stars, flag: meta.mark.flag })
-      notify('已恢复编辑记录')
+      notify(ready ? '已恢复编辑记录' : '记录已恢复，请到风格库补充缺失的 LUT')
     } catch (e) {
       notify(e instanceof Error ? e.message : '无法读取编辑记录')
     }
@@ -500,7 +511,7 @@ export default function App() {
       if (state.start && (k === 'arrowleft' || k === 'arrowright' || k === 'escape')) return
       if (k === 'escape') {
         if (assistant && !info && !focus) {
-          setAssistant(false)
+          setMode(null)
           return
         }
         if (picker) {
@@ -535,7 +546,7 @@ export default function App() {
           return
         }
       }
-      if (!cmd && k === 'g' && !e.repeat) {
+      if (!cmd && k === 'g' && !e.repeat && mode !== 'style') {
         setFilm((v) => !v)
         return
       }
@@ -555,18 +566,23 @@ export default function App() {
       }
       if (!cmd && k === 'j' && !e.repeat) void toggleCamera()
       if (locked) return
+      if (!cmd && !e.repeat && !state.start && (k === 's' || k === 'm')) {
+        const next = k === 's' ? 'style' : 'match'
+        openStudio(mode === next ? null : next)
+        return
+      }
       if (!cmd && k === 'a' && !e.repeat && !state.start) {
         toggleAssistant()
         return
       }
       if (assistant && !cmd && k === 'y') {
-        notify('在片语助手中按住「对比」查看调整前')
+        notify('按住「对比」查看调整前')
         return
       }
       if (assistant && cmd) {
         if (['e', 's', 'v', 'z'].includes(k)) {
           e.preventDefault()
-          notify('请先应用方案或退出片语助手')
+          notify('请先应用方案或退出试调')
         }
         return
       }
@@ -651,7 +667,7 @@ export default function App() {
       className={'app' + (light ? ' light' : '') + (focus ? ' focused' : '')}
       onDragOver={(e) => {
         e.preventDefault()
-        if (!exporting) setDrag(true)
+        if (!exporting && mode !== 'style' && mode !== 'match') setDrag(true)
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false)
@@ -659,7 +675,7 @@ export default function App() {
       onDrop={(e) => {
         e.preventDefault()
         setDrag(false)
-        if (!exporting) open(e.dataTransfer.files)
+        if (!exporting && mode !== 'style' && mode !== 'match') open(e.dataTransfer.files)
       }}
     >
       <input
@@ -903,7 +919,7 @@ export default function App() {
           style={{ '--ratio': box ? box.width / box.height : 1 } as React.CSSProperties}
           data-side={right ? 'right' : 'left'}
           data-portrait={portrait}
-          data-film={film}
+          data-film={film || mode === 'style'}
         >
           <Canvas
             rgb={rgb}
@@ -928,29 +944,37 @@ export default function App() {
             light={light}
             hist={hist}
             compare={compare}
-            film={film}
+            film={film || mode === 'style'}
             toggleFilm={() => setFilm(!film)}
             focus={focus}
             flipFocus={toggleFocus}
-            setTone={setTone}
+            base={edit}
+            styleDock={mode === 'style' ? setDock : undefined}
+            openStyle={(id) => openStudio('style', id)}
             dragging={!!state.start || !!trial?.dragging}
           />
           <div className="side glass" hidden={focus} inert={locked}>
-            {assistant && !locked && photo && (
-              <CueTray
+            {mode && !locked && photo && (
+              <Studio
+                show={openStudio}
+                mode={mode}
+                dock={dock}
+                seed={seed}
+                notify={notify}
                 key={photo.id}
                 photo={photo}
                 edit={edit}
                 preview={setDraft}
-                close={() => setAssistant(false)}
+                close={() => setMode(null)}
                 apply={(next) => {
                   onEdit(next)
-                  setAssistant(false)
+                  setMode(null)
                   notify('已应用方案，可撤销')
                 }}
               />
             )}
             <Panel
+              styles={() => openStudio('style')}
               assistant={assistant}
               toggleAssistant={toggleAssistant}
               rgb={rgb}

@@ -11,7 +11,7 @@ import { Layers, Camera, ChevronsLeftRight, Maximize, Minus, Plus, Scan, Minimiz
 import { type Warnings } from './detail'
 import { closestBand, hueAngle } from './color'
 import { develop, resize, paint, type Frame, type Photo } from './engine'
-import { neutral, limit, cropRect, type Edit, type Tone } from './model'
+import { neutral, limit, cropRect, type Edit } from './model'
 
 import { useRender } from './useRender'
 import ZoomLayer from './ZoomLayer'
@@ -82,7 +82,9 @@ type Props = {
   toggleFilm: () => void
   focus: boolean
   flipFocus: () => void
-  setTone: (tone: Tone) => void
+  openStyle: (id?: string) => void
+  base: Edit
+  styleDock?: (node: HTMLDivElement | null) => void
   dragging: boolean
 }
 export default function Canvas({
@@ -103,7 +105,9 @@ export default function Canvas({
   toggleFilm,
   focus,
   flipFocus,
-  setTone,
+  base: baseline,
+  openStyle,
+  styleDock,
   dragging,
 }: Props) {
   const stage = useRef<HTMLDivElement>(null),
@@ -398,6 +402,7 @@ export default function Canvas({
                 className="tray-toggle"
                 aria-pressed={film}
                 title="胶片与风格 (G)"
+                disabled={!!styleDock}
                 onClick={toggleFilm}
               >
                 <Layers />
@@ -466,15 +471,10 @@ export default function Canvas({
           )}
         </div>
       </div>
-      {!focus && film && (
-        <Filmstrip
-          roll={roll}
-          photo={photo}
-          tone={edit.tone}
-          curves={edit.curves}
-          finish={edit.finish}
-          setTone={setTone}
-        />
+      {!focus && styleDock ? (
+        <div className="dock styles-dock" ref={styleDock} />
+      ) : (
+        !focus && film && <Filmstrip roll={roll} photo={photo} edit={baseline} openStyle={openStyle} />
       )}
     </section>
   )

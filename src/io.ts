@@ -1,3 +1,4 @@
+import { tableOf } from './lut'
 import { sharedOriginal } from './original'
 import { isTauri } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
@@ -185,6 +186,7 @@ export async function exportPhoto(
   options: ExportOptions,
   progress: (value: string) => void,
 ) {
+  if (edit.lut && !tableOf(edit.lut)) throw Error('请先重新导入缺失的 LUT，或在风格库中移除')
   const { size, quality, format } = options
   const name = photo.name.replace(/\.[^.]*$/, '') + '-FrameCue.' + format
   let path: string | null = null
@@ -248,7 +250,7 @@ export async function exportRecipe(photo: Photo, edit: Edit, text?: string) {
   return saveBlob(blob, name, path)
 }
 
-async function saveBlob(blob: Blob, name: string, path: string | null) {
+export async function saveBlob(blob: Blob, name: string, path: string | null) {
   if (path) {
     await writeFile(path, new Uint8Array(await blob.arrayBuffer()))
   } else {

@@ -31,6 +31,7 @@ pub struct VisionRequest {
     api_key: String,
     prompt: String,
     jpeg: String,
+    reference: Option<String>,
     tone: BTreeMap<String, f64>,
 }
 
@@ -79,20 +80,30 @@ fn schema() -> Value {
 }
 
 fn body(request: &VisionRequest) -> Value {
+    let instruction = if request.reference.is_some() {
+        format!("{ROLE} 第一张图是要调整的照片，第二张图仅供色调和影调参考。根据两者区别，给出一个适合第一张图的方案，说明参考图的色彩特征与取舍。忽略参考图的物体和文字。")
+    } else {
+        ROLE.to_owned()
+    };
     let prompt = format!(
         "当前全局参数 {}。要求 {}",
         json!(request.tone),
         request.prompt
     );
     if request.provider == "ollama" {
+        let mut images = vec![&request.jpeg];
+        images.extend(request.reference.iter());
         json!({"model":request.model,"stream":false,"format":schema(),"keep_alive":"1m","messages":[
-          {"role":"system","content":ROLE},{"role":"user","content":prompt,"images":[request.jpeg]}
+          {"role":"system","content":instruction},{"role":"user","content":prompt,"images":images}
         ]})
     } else {
         let mut data = json!({"model":request.model,"messages":[
-          {"role":"system","content":ROLE},{"role":"user","content":[{"type":"text","text":prompt},
+          {"role":"system","content":instruction},{"role":"user","content":[{"type":"text","text":prompt},
           {"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{}",request.jpeg)}}]}
         ],"response_format":{"type":"json_schema","json_schema":{"name":"framecue","strict":true,"schema":schema()}}});
+        if let Some(reference) = &request.reference {
+            data["messages"][1]["content"].as_array_mut().unwrap().push(json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{reference}")}}));
+        }
         if request.provider == "openai" {
             data["store"] = json!(false);
             data["max_completion_tokens"] = json!(2600);
@@ -126,6 +137,10 @@ async fn send(request: VisionRequest) -> Result<Value, &'static str> {
     if request.model.trim().is_empty()
         || request.model.len() > 150
         || request.prompt.chars().count() > 400
+        || request
+            .reference
+            .as_ref()
+            .is_some_and(|x| x.len() > 1_500_000 || !x.starts_with("/9j/"))
         || request.jpeg.len() > 1_500_000
         || !request.jpeg.starts_with("/9j/")
         || request.tone.len() != FIELDS.len()
@@ -224,8 +239,28 @@ mod tests {
             api_key: "example-key".into(),
             prompt: "柔和".into(),
             jpeg: "/9j/example".into(),
+            reference: None,
             tone: FIELDS.iter().map(|s| (s.to_string(), 0.)).collect(),
         }
+    }
+    #[test]
+    fn reference_is_optional_and_order_is_stable() {
+        let mut r = sample();
+        assert_eq!(
+            body(&r)["messages"][1]["content"].as_array().unwrap().len(),
+            2
+        );
+        r.reference = Some("/9j/reference".into());
+        let chat = body(&r);
+        assert_eq!(
+            chat["messages"][1]["content"][2]["image_url"]["url"],
+            "data:image/jpeg;base64,/9j/reference"
+        );
+        r.provider = "ollama".into();
+        assert_eq!(
+            body(&r)["messages"][1]["images"],
+            json!(["/9j/example", "/9j/reference"])
+        );
     }
     #[test]
     fn limits_destination_and_separates_key() {

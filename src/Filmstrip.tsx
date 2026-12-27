@@ -6,7 +6,7 @@ import { Star, Flag, CircleX, Layers, Image as Picture, Check, SlidersHorizontal
 import { noPick, type Shot, type Pick } from './library'
 import { thumbs, large } from './previews'
 import { type Photo, develop, paint } from './engine'
-import { type Tone, defaults, looks, equal, empty } from './model'
+import { type Tone, type Edit, defaults, looks, equal, empty } from './model'
 import type { Records } from './records'
 
 export function Rating({ mark, rate }: { mark: Pick; rate: (patch: Partial<Pick>) => void }) {
@@ -118,6 +118,8 @@ export function Look({
   tone,
   curves,
   finish,
+  texture,
+  lut,
   selected,
   label,
   apply,
@@ -126,6 +128,8 @@ export function Look({
   tone: Tone
   curves?: Curves
   finish?: Finish
+  texture?: Edit['texture']
+  lut?: Edit['lut']
   geo?: typeof defaults
   selected: boolean
   label: string
@@ -133,8 +137,8 @@ export function Look({
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    paint(ref.current!, develop(photo.thumb, { geo, tone, curves, finish }))
-  }, [photo, tone, curves, finish, geo])
+    paint(ref.current!, develop(photo.thumb, { geo, tone, curves, finish, texture, lut }))
+  }, [photo, tone, curves, finish, geo, texture, lut])
   return (
     <button aria-pressed={selected} onClick={apply}>
       <canvas ref={ref} aria-hidden />
@@ -221,28 +225,23 @@ const Reel = memo(
 export default function Filmstrip({
   roll,
   photo,
-  tone,
-  curves,
-  finish,
-  setTone,
+  edit,
+  openStyle,
 }: {
   roll: Roll
   photo: Photo
-  tone: Tone
-  curves?: Curves
-  finish?: Finish
-  setTone: (tone: Tone) => void
+  edit: Edit
+  openStyle: (id?: string) => void
 }) {
-  const [presets, setPresets] = useState(false)
-  const film = roll.shots.length > 0 && !presets
+  const film = roll.shots.length > 0
   return (
     <div className="dock">
       {roll.shots.length > 0 && (
         <button
           className="style-toggle"
-          aria-pressed={presets}
-          title={film ? '风格预设' : '返回胶片'}
-          onClick={() => setPresets(!presets)}
+          title="风格库 (S)"
+          disabled={roll.locked}
+          onClick={() => openStyle()}
         >
           <Layers />
         </button>
@@ -251,16 +250,15 @@ export default function Filmstrip({
         <Reel {...roll} />
       ) : (
         <div className="looks" inert={roll.locked}>
-          {looks.map(({ name, settings }) => (
+          {looks.map(({ name, settings }, i) => (
             <Look
               key={name}
               photo={photo}
+              {...edit}
               tone={settings}
-              curves={curves}
-              finish={finish}
-              selected={JSON.stringify(settings) === JSON.stringify(tone)}
+              selected={JSON.stringify(settings) === JSON.stringify(edit.tone)}
               label={name}
-              apply={() => setTone(settings)}
+              apply={() => openStyle('look-' + i)}
             />
           ))}
         </div>

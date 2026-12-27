@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { develop, paint, resize, type Photo } from './engine'
-import type { Edit } from './model'
+import { develop, paint, resize, type Photo, type Frame } from './engine'
+import { empty, type Edit } from './model'
 import { parsePlans } from './assistant'
 
 export const providers = {
@@ -44,6 +44,20 @@ export function destination(config: Config) {
   return ''
 }
 
+async function encode(frame: Frame, edit: Edit) {
+  const canvas = document.createElement('canvas')
+  paint(canvas, develop(resize(frame, 768), edit))
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.83))
+  canvas.width = 0
+  if (!blob) throw Error('生成预览失败，请重试')
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(Error('预览读取失败'))
+    reader.readAsDataURL(blob)
+  })
+}
+
 let serial = 0
 export async function analyze(
   photo: Photo,
@@ -51,19 +65,11 @@ export async function analyze(
   config: Config,
   prompt: string,
   signal: AbortSignal,
+  reference?: Frame,
 ) {
   const id = ++serial
-  const canvas = document.createElement('canvas')
-  paint(canvas, develop(resize(photo.preview, 768), edit))
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.83))
-  canvas.width = 0
-  if (!blob) throw Error('生成预览失败，请重试')
-  const jpeg = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).split(',')[1])
-    reader.onerror = () => reject(Error('预览读取失败'))
-    reader.readAsDataURL(blob)
-  })
+  const jpeg = await encode(photo.preview, edit)
+  const second = reference ? await encode(reference, empty) : undefined
   signal.throwIfAborted()
   const stop = () => void invoke('cancel_vision', { id }).catch(() => {})
   signal.addEventListener('abort', stop, { once: true })
@@ -73,6 +79,7 @@ export async function analyze(
         ...config,
         id,
         jpeg,
+        reference: second,
         tone: edit.tone,
         prompt: prompt || '按画面特点给出三种自然、有区别的调色建议',
       },

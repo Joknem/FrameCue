@@ -31,6 +31,8 @@ Thumbs.db
 photos/
 private/
 *.framecue.json
+*.[cC][uU][bB][eE]
+*.[fF][cC][pP][rR][eE][sS][eE][tT]
 *.xmp
 *.db
 *.sqlite*
@@ -58,6 +60,8 @@ private/
 *.[mM][oO][vV]
 !src/assets/lago-di-braies.jpg
 !docs/FrameCue.jpg
+!docs/FrameCue-styles.jpg
+!docs/FrameCue-match.jpg
 !docs/FrameCue-assistant.jpg
 !docs/FrameCue-light.jpg
 !docs/FrameCue-color.jpg

@@ -1,5 +1,6 @@
 import { useState, type ReactNode, type RefObject } from 'react'
 import {
+  Layers,
   ChevronDown,
   Crop,
   FlipHorizontal2,
@@ -48,6 +49,7 @@ type Props = {
   paste: () => void
   copied: boolean
   hide: (k: keyof typeof groups | null) => void
+  styles: () => void
   assistant: boolean
   toggleAssistant: () => void
   right: boolean
@@ -84,6 +86,7 @@ export default function Panel({
   paste,
   copied,
   hide,
+  styles,
   assistant,
   toggleAssistant,
   right,
@@ -325,12 +328,15 @@ export default function Panel({
             完成裁剪
           </button>
         ) : (
-          <button className="assistant-toggle" title="片语助手 (A)" onClick={toggleAssistant}>
-            <Sparkles />
-            片语助手<span>AI</span>
-            <kbd>A</kbd>
-            <ChevronDown />
-          </button>
+          <nav className="style-launch">
+            <button title="风格库 (S)" onClick={styles}>
+              <Layers />
+              风格库 <kbd>S</kbd>
+            </button>
+            <button className="assistant-toggle" title="片语助手 (A)" onClick={toggleAssistant}>
+              <Sparkles /> 片语助手 <kbd>A</kbd>
+            </button>
+          </nav>
         )}
       </div>
     </aside>

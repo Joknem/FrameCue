@@ -65,6 +65,8 @@ export type Edit = {
   geo: Geometry
   curves?: import('./curves.ts').Curves
   finish?: import('./color.ts').Finish
+  texture?: import('./texture.ts').Texture
+  lut?: import('./lut.ts').LutLink
 }
 export const empty: Edit = { tone: neutral, geo: defaults }
 export const equal = (a: Edit, b: Edit) => a === b || JSON.stringify(a) === JSON.stringify(b)

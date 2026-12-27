@@ -1,3 +1,5 @@
+import { mapCube, tableOf, type Cube } from './lut.ts'
+import { glowPadding, texturePass } from './texture.ts'
 import type { Reader } from './original.ts'
 import { colorTransform } from './color.ts'
 import { details, padding } from './detail.ts'
@@ -69,9 +71,15 @@ const fromSrgb = Float64Array.from({ length: 256 }, (_, i) => {
 export type Region = { x: number; y: number; width: number; height: number }
 // Regions are expressed in final cropped pixels, including rotation and mirror.
 // Extend the edges for clarity/sharpening, then drop the extra pixels before painting.
-export function develop(src: Frame, { tone: t, geo, curves, finish }: Edit, region?: Region) {
+export function develop(
+  src: Frame,
+  { tone: t, geo, curves, finish, texture, lut }: Edit,
+  region?: Region,
+  cube: Cube | undefined = tableOf(lut),
+) {
   const full = cropRect(src.width, src.height, geo)
-  const border = region ? padding(Math.max(full.width, full.height), finish) : 0
+  const long = Math.max(full.width, full.height)
+  const border = region ? padding(long, finish) + glowPadding(long, texture) : 0
   const x0 = region ? Math.max(0, region.x - border) : 0,
     y0 = region ? Math.max(0, region.y - border) : 0
   const left = full.left + x0,
@@ -156,7 +164,9 @@ export function develop(src: Frame, { tone: t, geo, curves, finish }: Edit, regi
       dest[out++] = 255
     }
   }
+  if (lut && cube) mapCube(dest, cube, lut.amount)
   if (finish) details(image, finish, full, x0, y0)
+  if (texture) texturePass(image, texture, long, x0, y0)
   if (region && border) {
     const out = new ImageData(region.width, region.height)
     const stride = region.width * 4

@@ -8,6 +8,7 @@ import {
   Eye,
   LoaderCircle,
   LockKeyhole,
+  Images,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -20,7 +21,7 @@ import { Look } from './Filmstrip'
 import { blend, localPlans, meter, type Plan } from './assistant'
 import { analyze, defaults, destination, providers, session, type Config, type Provider } from './vision'
 
-type Props = {
+export type TrialProps = {
   photo: Photo
   edit: Edit
   preview: (draft: Draft | null) => void
@@ -52,7 +53,7 @@ function Levels({ before, after }: { before: number[]; after: number[] }) {
   )
 }
 
-function Settings({
+export function Settings({
   current,
   save,
   cancel,
@@ -185,7 +186,14 @@ function Settings({
   )
 }
 
-export default function CueTray({ photo, edit, preview, close, apply }: Props) {
+export default function CueTray({
+  photo,
+  edit,
+  preview,
+  close,
+  apply,
+  match,
+}: TrialProps & { match: () => void }) {
   const [config, setConfig] = useState(session.config)
   const local = config.provider === 'local'
   const stats = useMemo(() => meter(develop(photo.thumb, edit).data), [photo, edit])
@@ -340,6 +348,10 @@ export default function CueTray({ photo, edit, preview, close, apply }: Props) {
         </button>
       </div>
       <div className="cue-scroll" ref={scroller}>
+        <button className="match-link" onClick={match}>
+          <Images />
+          参考图匹配 <kbd>M</kbd>
+        </button>
         <div className="diagnosis">
           <b>{summary}</b>
           <span>高光溢出 {(stats.clip * 100).toFixed(1)}%</span>
@@ -409,6 +421,8 @@ export default function CueTray({ photo, edit, preview, close, apply }: Props) {
                   geo={edit.geo}
                   curves={edit.curves}
                   finish={edit.finish}
+                  texture={edit.texture}
+                  lut={edit.lut}
                   tone={item.tone}
                   selected={i === index}
                   label={item.name}

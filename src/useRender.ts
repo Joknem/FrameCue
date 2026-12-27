@@ -1,3 +1,4 @@
+import { tableOf } from './lut'
 import { useRef, useLayoutEffect, type RefObject } from 'react'
 import { develop, paint, histogram, type Frame, type Photo } from './engine'
 import { markClipping, type Warnings } from './detail'
@@ -15,6 +16,7 @@ function renderer(source: Frame) {
     busy = false,
     idle: number | undefined,
     failed = false
+  let lastKey: string | undefined
   function draw(task: Task) {
     clearTimeout(idle)
     if (busy) {
@@ -50,7 +52,14 @@ function renderer(source: Frame) {
         queued = undefined
         draw(latest)
       }
-      worker.postMessage({ frame, edit: task.edit })
+      const lut = task.edit.lut
+      const key = tableOf(lut) ? lut?.key : undefined
+      worker.postMessage({
+        frame,
+        edit: task.edit,
+        cube: frame || lastKey !== key ? (tableOf(lut) ?? null) : undefined,
+      })
+      lastKey = key
     } catch {
       worker?.terminate()
       failed = true
@@ -120,7 +129,7 @@ export function useRender(
       if (warnings && (warnings.shadows || warnings.highlights)) markClipping(image, warnings)
       paint(el, image)
     }
-    if (dragging || (id !== 1 && edit.finish))
+    if (dragging || (id !== 1 && (edit.finish || edit.texture || edit.lut)))
       state.fast.draw({ edit, show: (image) => draw(image, false) })
     if (dragging) return
     const render = () => state.detail.draw({ edit, show: (image) => draw(image, true) })

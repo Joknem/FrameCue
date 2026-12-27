@@ -1,3 +1,5 @@
+import { readTexture } from './texture.ts'
+import { readLut } from './lut.ts'
 import { readFinish } from './color.ts'
 import { readCurves } from './curves.ts'
 import type { Photo } from './engine'
@@ -11,7 +13,13 @@ export function serialize(
 ) {
   const source = { name: photo.name, width: photo.full.width, height: photo.full.height }
   return JSON.stringify(
-    { format: 'FrameCue', version: edit.finish ? 3 : edit.curves ? 2 : 1, source, edit, ...details },
+    {
+      format: 'FrameCue',
+      version: edit.texture || edit.lut ? 4 : edit.finish ? 3 : edit.curves ? 2 : 1,
+      source,
+      edit,
+      ...details,
+    },
     null,
     2,
   )
@@ -25,7 +33,7 @@ export function parseRecipe(text: string, photo: Source): Edit {
   } catch {
     throw invalid()
   }
-  if (input?.format !== 'FrameCue' || ![1, 2, 3].includes(input.version)) throw invalid()
+  if (input?.format !== 'FrameCue' || ![1, 2, 3, 4].includes(input.version)) throw invalid()
   const { source, edit } = input
   if (
     source?.name !== photo.name ||
@@ -48,10 +56,16 @@ export function parseRecipe(text: string, photo: Source): Edit {
   )
     throw invalid()
   const result: Edit = { tone, geo: { angle, mirror, ratio, x, y } }
-  if (input.version === 2 || (input.version === 3 && edit.curves !== undefined))
+  if (input.version === 2 || (input.version >= 3 && edit.curves !== undefined))
     result.curves = readCurves(edit.curves)
   else if (edit.curves !== undefined) throw invalid()
-  if (input.version === 3) result.finish = readFinish(edit.finish)
+  if (input.version === 3 || (input.version === 4 && edit.finish !== undefined))
+    result.finish = readFinish(edit.finish)
   else if (edit.finish !== undefined) throw invalid()
+  if (input.version === 4) {
+    if (!edit.texture && !edit.lut) throw invalid()
+    if (edit.texture !== undefined) result.texture = readTexture(edit.texture)
+    if (edit.lut !== undefined) result.lut = readLut(edit.lut)
+  } else if (edit.lut !== undefined || edit.texture !== undefined) throw invalid()
   return result
 }
